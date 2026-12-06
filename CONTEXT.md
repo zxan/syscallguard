@@ -33,13 +33,13 @@ The original per-person files (milestones, work logs, prompts), `docs/PRD.md`, `
 
 ## 3. Current state
 
-Verified today (6 Dec): `python3 -m unittest tests/test_policy.py tests/test_events.py` runs 39 tests, all pass. Nothing privileged was run in this cleanup; VM-side status below is from the recorded work logs.
+Verified 7 Dec: `python3 -m unittest tests/test_policy.py tests/test_events.py tests/test_bridge.py` runs 48 tests, all pass. Nothing privileged was run in this cleanup; VM-side status below is from the recorded work logs.
 
 | Component | Path | State |
 |---|---|---|
 | Kernel hooks | `guard/bpf/` | Hooks **A** (file_open tag), **B** (socket_connect + `check_dest`), **D** (fork inherit), **E** (exit untag) implemented and VM-verified. **Hook C (`socket_sendmsg`) does not exist.** `main` and `solo` have identical BPF code. |
 | Guard loader | `guard/guard.py`, `policy.py`, `events.py` | Implemented per Contracts 2-3. The `solo` copy was verified in the VM (READY, TAG, UNTAG, exit codes 0/2, hooks detach on exit). The `main` copy was reported as run end-to-end in the VM on 22 Oct, without a detailed record. Two independent implementations exist. |
-| Bridge | `bridge/bridge.py` | Implemented per Contract 4 (SNAPSHOT, GUARD_STATE, `--fake`). Verified against the real guard in the VM on `solo`. The `main` copy has no bridge unit tests; `solo` has `tests/test_bridge.py`. |
+| Bridge | `bridge/bridge.py` | Implemented per Contract 4 (SNAPSHOT, GUARD_STATE, `--fake`). Verified against the real guard in the VM on `solo`. `tests/test_bridge.py` (ported from `solo`, 9 tests) covers `main`'s bridge state, snapshot, `GUARD_STATE` and `--fake` story. |
 | Dashboard | `dashboard/` | Full Electron + React app. Verified against the mock bridge and the embedded demo feed (browser and desktop checks, recorded evidence in `dashboard/artifacts/`). Verification against the **real** bridge on `main` is unrecorded. |
 | Demo kit | `demo/` | `agent.py` (modes direct, curl, udp, b64, preconnect, ipv6), `internal_api.py`, `attacker.py`, `reset.sh`, fake `.env`. Baseline (no guard: everything succeeds) and guarded runs verified on `solo`. |
 | Attack matrix | `tests/attack_matrix.py` | Written, supports `--target`, untagged control, XFAIL for udp/preconnect. A passing run is **unrecorded**. |
@@ -65,11 +65,13 @@ Verified today (6 Dec): `python3 -m unittest tests/test_policy.py tests/test_eve
 This is the most important thing to understand before merging or branching.
 
 - **`main`** is the integrated "team build": kernel + `guard.py`/`policy.py`/`events.py`/`bridge.py` written per person, the Electron dashboard, demo kit, runbook.
-- **`solo`** (22 commits not on `main`, 32 behind) is a fallback build made on 19-21 Oct, checked out as a git worktree at `~/projects/syscallguard-solo`. It carries its own versions of `guard.py`, `policy.py`, `events.py`, `bridge.py`, a plain static Vite dashboard (no Electron), `tests/test_bridge.py`, policy test fixtures, `docs/RUNSHEET.md` and `docs/solo-notes.md`. **The M7 freeze (snapshot, cold runs, backup video) was done on `solo`.**
+- **`solo`** (22 commits not on `main`, 32 behind) is a fallback build made on 19-21 Oct, checked out as a git worktree at `~/projects/syscallguard-solo`. It carries its own versions of `guard.py`, `policy.py`, `events.py`, `bridge.py`, a plain static Vite dashboard (no Electron), policy test fixtures, a run sheet and notes. **The M7 freeze (snapshot, cold runs, backup video) was done on `solo`.**
 - `guard/bpf/` is byte-identical on both. The Python files differ substantially: same contracts, different code.
 - The merged branches `fix/demo-ready`, `track/guard` and `track/kernel` were deleted locally and on `origin` on 6 Dec; `main` and `solo` are the only branches.
 
-Decision needed (see section 7): pick the canonical Python implementation, then port the loser's tests (notably `tests/test_bridge.py`, `tests/fixtures/policy/`) and any fixes. Do not merge `solo` wholesale: `solo-notes.md` says never to, and the files conflict.
+**Brought over to `main` on 7 Dec (`main`'s own files left as they were):** `tests/test_bridge.py` (rewritten against `main`'s `Bridge` class), `docs/solo-notes.md`, `docs/presentation/solo-runsheet.md`, `demo/solo-policy.toml`. **Not brought over:** `solo`'s `guard.py`/`policy.py`/`events.py`/`bridge.py` and their tests (`tests/test_events.py`, `tests/test_policy.py`, `tests/fixtures/policy/`), which target the other implementation; and its static dashboard sources (`dashboard/src/banner.ts`, `banner.test.ts`, `env.d.ts`, `style.css`), which belong to a different build and would clash with `main`'s dashboard.
+
+Decision still open (section 7): which Python implementation is canonical. `main` is the original and stays the reference. Do not merge `solo` wholesale: the files conflict.
 
 ## 5. Environment
 
@@ -101,7 +103,7 @@ Condensed from the original change log (`git show b57f8bc:docs/shared.md`). Appe
 Planned, in a sensible order. Nothing here is started; priorities are the owner's to change.
 
 1. **Hook C (`socket_sendmsg`), milestone M4.** Spec is the hook table in ARCHITECTURE.md. `bcc` auto-attaches it on load (no `guard.py` change expected; `solo`'s `guard.py` additionally checks a `REQUIRED_PROBES` list that would need the new probe). Then remove the "NOT BLOCKED" caveats (README, AGENTS.md, runbook, judge list) and the XFAIL handling in `attack_matrix.py`.
-2. **Reconcile `main` and `solo`.** Choose the canonical `guard/*.py` and `bridge.py`; port `tests/test_bridge.py` and the policy fixtures to the winner; retire the other line.
+2. **Reconcile `main` and `solo`.** `main` stays the reference line. Optionally review `solo`'s `guard.py`/`policy.py`/`events.py` and its extra tests (e.g. `tests/fixtures/policy/`) for fixes worth porting, then retire `solo`.
 3. **Close the verification gaps:** run `tests/attack_matrix.py` in the VM and record the result; run the Electron dashboard against the real bridge on `main`; run `dashboard` `npm test` (not run in this cleanup).
 4. **Fix the inode-lapse gap:** protection silently ends if `.env` is replaced by rename. Re-resolve protected paths or watch for replacement.
 5. **S1:** `socket_create` denies `AF_PACKET`/`SOCK_RAW` for tagged processes.
@@ -124,6 +126,7 @@ Open questions:
 | `ARCHITECTURE.md` | Contracts, hooks, design decisions | only via `contract:` commits |
 | `CONTEXT.md` | History, state, roadmap (this file) | every milestone or decision |
 | `docs/TROUBLESHOOTING.md` | Failure symptoms and fixes | when you learn a new one |
+| `docs/solo-notes.md`, `docs/presentation/solo-runsheet.md` | Log and run sheet from the `solo` build (VM lessons, M7 record) | frozen |
 | `docs/presentation/` | Demo runbook, runsheet, judge Q&A | when the demo changes |
 | `dashboard/README.md`, `dashboard/docs/` | Dashboard run, connect, design rules | with the dashboard |
 

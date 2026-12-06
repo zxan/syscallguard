@@ -24,14 +24,14 @@ README.md          human front door: what it is, quick start
 AGENTS.md          this file: rules for agents and developers
 CONTEXT.md         history, current state, roadmap (hand this to a new agent)
 ARCHITECTURE.md    the four contracts, hooks, design decisions, known gaps
-docs/              TROUBLESHOOTING.md, presentation/ (runbook, demo-day, judge Q&A)
+docs/              TROUBLESHOOTING.md, solo-notes.md, presentation/ (runbook, demo-day, solo run sheet, judge Q&A)
 policy/            policy.example.toml (copy to policy.toml, which is gitignored)
 guard/             guard.py (loader), policy.py (Contract 2), events.py (decoder)
 guard/bpf/         sg_common.h (Contract 1), syscallguard.bpf.c (hooks)
 bridge/            bridge.py: stdin JSON lines -> WebSocket, with SNAPSHOT and --fake
 dashboard/         Electron + React + Vite + TypeScript app (own README, docs/)
-demo/              agent.py, internal_api.py, attacker.py, reset.sh, project/ (fake .env)
-tests/             test_policy.py, test_events.py (unprivileged); attack_matrix.py (root, VM)
+demo/              agent.py, internal_api.py, attacker.py, reset.sh, solo-policy.toml, project/ (fake .env)
+tests/             test_policy.py, test_events.py, test_bridge.py (unprivileged); attack_matrix.py (root, VM)
 scripts/           check_env.sh, lsm_smoke_test.py
 ```
 
@@ -88,7 +88,7 @@ python3 demo/agent.py --mode direct|curl|b64|ipv6|udp|preconnect --env demo/proj
 demo/reset.sh
 
 # Tests
-python3 -m unittest tests/test_policy.py tests/test_events.py   # unprivileged, anywhere
+python3 -m unittest tests/test_policy.py tests/test_events.py tests/test_bridge.py   # unprivileged, anywhere
 sudo python3 tests/attack_matrix.py --target 192.168.122.1:9999 # VM only
 ```
 
