@@ -1,6 +1,5 @@
 #!/usr/bin/env python3
 # guard.py: SyscallGuard loader and main loop. Runs as root, inside the VM only.
-# Track: G1 (guard core)
 # Contracts: ARCHITECTURE.md Contract 1 (maps), Contract 2 (policy), Contract 3 (CLI + JSON schema).
 #
 #   sudo python3 guard/guard.py -p POLICY [--mode audit|enforce] [--debug]
@@ -60,7 +59,7 @@ def load_bpf(pol):
     """Compile and load the kernel program (hooks auto-attach), then fill its maps."""
     from bcc import BPF   # here, so a missing bcc is a load failure like any other: ERROR + exit 3
     b = BPF(src_file=os.path.join(BPF_DIR, "syscallguard.bpf.c"),
-            cflags=["-I" + BPF_DIR, "-fms-extensions"])   # 7.x headers need it: docs/shared.md, 2026-10-19
+            cflags=["-I" + BPF_DIR, "-fms-extensions"])   # 7.x headers need it: ARCHITECTURE.md implementation notes
 
     # Hard order: the kernel treats an unset config (mode 0) as enforce, so the allowlist and
     # the mode must be in place before anything can be tagged. protected_inodes goes last.

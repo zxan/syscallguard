@@ -1,6 +1,6 @@
 # Demo runbook
 
-Owners: Suyash (D + P), Azaan verifies. Copy-paste only: nothing is typed live on stage.
+Copy-paste only: nothing is typed live on stage.
 
 - **Host** = the laptop at `~/projects/syscallguard`. Runs the attacker and the dashboard.
 - **VM** = `inno@fed`, repo at `~/syscallguard`. Runs the guard, bridge, internal API and agent.
@@ -99,4 +99,4 @@ Judges may try, in V2:
 | H1 prints bytes during an agent run | Stop. Say so plainly. Switch to the backup video |
 | Guard won't load, VM network down | Play the backup video |
 
-**Backup video:** one clean enforce run (agent direct, then curl, then the dashboard BLOCK, then the empty attacker window). Suyash records, Azaan verifies. Keep it on the host desktop, ready to play.
+**Backup video:** one clean enforce run (agent direct, then curl, then the dashboard BLOCK, then the empty attacker window). Keep it on the host desktop, ready to play.

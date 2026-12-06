@@ -1,4 +1,4 @@
-# Guide: connecting the dashboard to the other parts of SyscallGuard (bridge, guard, VM)
+# Connecting the dashboard to the bridge, guard and VM
 
 Audience: a developer or AI agent who has to wire the dashboard to `guard.py`, `bridge.py`, a VM, or any other event source. Read this top to bottom once; sections 3 and 4 are the contract the dashboard enforces.
 
@@ -186,7 +186,7 @@ For rehearsals the dashboard also understands proposed S1/S2 payloads, **only wh
 - Raw sockets: `hook:"socket_create"` with `type` `BLOCK`/`WOULD_BLOCK` and `socket_family` (`AF_PACKET`/`AF_INET`/`AF_INET6`) plus `socket_type` (`SOCK_RAW`/`SOCK_DGRAM`).
 - Taint: `type:"TAINT"` with `hook:"file_permission"` and a `taint` medium `{inode:"<digits>", kind:"pipe"|"file", path:string|null}`; tagged rows may carry `lineage`: an ordered chain of hops `{writer_tgid, writer_comm, reader_tgid, reader_comm, inode, kind, path}`.
 
-To make these real, K and G must agree the schema, update `ARCHITECTURE.md` plus `docs/shared.md` in a `contract:` commit, then the dashboard validation in `isGuardEvent` is relaxed. Details: the (currently missing) `phase4-demo.md` and `stretch-demo-protocol.md` referenced from `devansh.md`.
+To make these real, the kernel and guard must emit them and the schema must be added to `ARCHITECTURE.md` in a `contract:` commit; only then is the dashboard validation in `isGuardEvent` relaxed. The two documents that originally described these mock payloads (`phase4-demo.md`, `stretch-demo-protocol.md`) were never committed; this section and `dashboard/mock_bridge.py` are the only record.
 
 ---
 
@@ -271,6 +271,5 @@ Automated: `cd dashboard && npm test` (needs permission to bind loopback ports).
 - `ARCHITECTURE.md` (Contracts 3 and 4: source of truth for the protocol).
 - `dashboard/src/lib/guardClient.ts` (the exact validation and state machine).
 - `dashboard/mock_bridge.py` (a working Contract 4 server; scenarios `basic|stage|stretch|all`).
-- `dashboard/docs/devansh.md` (everything about the dashboard itself).
-- `docs/shared.md` (cross-track change log; add an entry whenever you change a contract).
+- `dashboard/README.md` (run, package and desktop-app instructions) and `dashboard/docs/DESIGN.md` (UI rules).
 - In the dashboard itself, the **Readme** button in the top bar shows a visual version of section 4.

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""lsm_smoke_test.py: M0 check that bcc can load a BPF LSM program (Track D).
+"""lsm_smoke_test.py: M0 check that bcc can load a BPF LSM program
 
 Run as root inside the VM:  sudo python3 scripts/lsm_smoke_test.py
 Loads a file_open LSM probe that trace_printks on every call and always

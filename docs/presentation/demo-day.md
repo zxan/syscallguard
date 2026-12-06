@@ -13,7 +13,7 @@ Everything from laptop power-on to the last judge. Follow it top to bottom, and 
 
 - [ ] `main` merged and pulled in the VM (`cd ~/syscallguard && git checkout main && git pull`)
 - [ ] `dashboard/node_modules` present on the host (`cd ~/projects/syscallguard/dashboard && npm ci`), so you don't need the internet at the venue
-- [ ] Firewall rules made permanent (TONIGHT.md step 9), or plan to run section 2
+- [ ] Firewall rules made permanent, or plan to run section 2
 - [ ] VM snapshot taken
 - [ ] Backup video on the laptop desktop: `~/Desktop/syscallguard-backup.mp4`
 - [ ] Laptop charger, HDMI cable, and an external monitor (or confirm one at the venue)

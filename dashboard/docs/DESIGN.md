@@ -1,4 +1,4 @@
-# SyscallGuard Dashboard: Design Legacy
+# SyscallGuard Dashboard: Design Rules
 
 **Read this whole file before you design or edit any page or component in `dashboard/src/`.**
 It is written for a model that tends to produce messy, generic "AI slop" UI. Follow it literally. When a rule here conflicts with your instinct, the rule wins.
@@ -20,7 +20,7 @@ This is a professional security-operations dashboard, like Linear, Vercel or Dat
 3. **Use the existing tokens, fonts and components** (sections 2 to 6). Do not add new colours, fonts, shadows or radii.
 4. **No text smaller than 12.5px.** Body is 15 to 16px. Nothing "tiny and grey" scattered about.
 5. **No div soup.** One idea per element. Use semantic tags (`header`, `nav`, `main`, `section`, `ul/li`, `dl`, `button`, `h1/h2`). Never nest more than 3 plain wrapper divs for layout.
-6. **Do not touch other tracks.** Work only inside `dashboard/`. Never import `bcc`. Keep `contextIsolation` and `sandbox` on.
+6. **Stay in the dashboard.** Work only inside `dashboard/`. Never import `bcc`. Keep `contextIsolation` and `sandbox` on.
 7. **Never use `any`, never leave `console.log`, never leave unused imports.** `npx tsc --noEmit` must pass.
 
 ---
@@ -220,6 +220,6 @@ If a needed component does not exist, build it **in the same style as the neares
 7. Nothing overflows, nothing is clipped, long paths are truncated with a `title` tooltip.
 8. Animations are smooth, and nothing jumps when data arrives.
 9. You reused existing components instead of copy-pasting new ones.
-10. Add one line to `dashboard/docs/devansh.md` section 10 (work log). Only sections 6, 9 and 10.
+10. If you changed behaviour another part depends on (message schema, CLI flags), update `ARCHITECTURE.md` and add a line to `CONTEXT.md`.
 
 If any answer is "no", fix it before reporting.

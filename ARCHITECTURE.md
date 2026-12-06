@@ -50,6 +50,8 @@ The bridge accepting the dashboard's connection is unaffected by the guard: the 
 | D | `RAW_TRACEPOINT_PROBE(sched_process_fork)` | `parent = ctx->args[0]`, `child = ctx->args[1]` (`struct task_struct *`). Read `parent->tgid` and `child->tgid`. If they differ (a new process, not a thread) and the parent tgid is in `tagged`, insert `tagged[child_tgid] = {now, parent.ino, parent_tgid}` and emit `TAG_INHERIT`. |
 | E | `TRACEPOINT_PROBE(sched, sched_process_exit)` | `pid_tgid = bpf_get_current_pid_tgid()`. If `pid == tgid` (thread-group leader) and the tgid is in `tagged`, delete it and emit `UNTAG`. |
 
+**Status:** hooks A, B, D and E are implemented. Hook C is specified here but **not yet implemented** in `guard/bpf/syscallguard.bpf.c`; until it is, UDP `sendto` and "connect before reading, then send" are not blocked. Current state: [CONTEXT.md](CONTEXT.md).
+
 ## Decision logic
 
 ```
@@ -64,7 +66,7 @@ check_dest(family, addr, port, hook):
     emit BLOCK; return -EPERM
 ```
 
-Implementation notes (Track K):
+Implementation notes:
 
 - Key `tagged` by **TGID** (`bpf_get_current_pid_tgid() >> 32`), never by thread id.
 - No pass-through of earlier LSM verdicts is needed. The LSM framework stops at the first denial, so if SELinux denies, our program never runs.
@@ -78,7 +80,7 @@ Implementation notes (Track K):
 
 # The four contracts
 
-These are the interfaces between tracks. Change them only with a `contract:` commit that updates this file and `guard/bpf/sg_common.h` together.
+These are the interfaces between components. Change them only with a `contract:` commit that updates this file and `guard/bpf/sg_common.h` together.
 
 ## Contract 1: Kernel structs and maps (`guard/bpf/sg_common.h`)
 
@@ -228,7 +230,7 @@ python3 bridge/bridge.py --fake --port 8765        # no kernel, any OS
 
 ---
 
-## Dashboard (Track U)
+## Dashboard
 
 - Stack (design change, 20 Oct): Electron + React 18 + Vite + TypeScript + Tailwind, with a build step. `npm run build` (`tsc && vite build`) writes a single classic-script bundle into `dashboard/renderer/`, which is committed; `npm start` rebuilds and launches Electron. The built `renderer/index.html` is meant to open in a plain browser with `?bridge=ws://<vm-ip>:8765` (the stage fallback; to be confirmed by Devansh).
 - `main.js`: one `BrowserWindow`, `contextIsolation: true`, `nodeIntegration: false`, `sandbox: true`. Supports `--kiosk`/fullscreen. Bridge URL from `SG_BRIDGE_URL` env var or `--bridge=ws://...` (default `ws://127.0.0.1:8765`), passed to the renderer via `preload.js` (`contextBridge`).
@@ -261,3 +263,5 @@ python3 bridge/bridge.py --fake --port 8765        # no kernel, any OS
 - `ptrace` into untagged processes
 - Root attackers
 - A process whose thread-group leader exits while worker threads keep running (tag removed early)
+- An editor that saves the protected file by rename gives it a new inode. The guard reads the inode once at startup, so protection silently lapses until the pipeline is restarted
+- UDP `sendto` and connect-before-read-then-send, until hook C is implemented

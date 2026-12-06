@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# check_env.sh: M0 environment check (Track D). Run inside the VM, no sudo needed.
+# check_env.sh: M0 environment check. Run inside the VM, no sudo needed.
 # Prints PASS/FAIL per item, exits non-zero if any fail.
 
 fails=0

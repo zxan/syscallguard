@@ -1,11 +1,10 @@
 # test_policy.py: unprivileged unit tests for guard/policy.py. Run anywhere:
 #   python3 -m unittest tests/test_policy.py
-# Track: G1 (Guard runtime & bridge)
 # Contract: ARCHITECTURE.md Contract 2 (policy file).
 #
 # These tests need no root, no VM and no bcc: guard/policy.py is stdlib only.
-# The case list follows policy/docs/hifza.md section 4 plus the 2026-10-20
-# clarification in docs/shared.md (missing allow, missing protect, non-string
+# The case list follows Contract 2 in ARCHITECTURE.md plus the 2026-10-20
+# clarifications (missing allow, missing protect, non-string
 # allow entries).
 
 import importlib.util

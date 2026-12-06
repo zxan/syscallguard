@@ -1,6 +1,6 @@
 # SyscallGuard
 
-A Linux kernel-level data-exfiltration guard. Built for INNOTECH26 (KIET tech fest), Category 08: CyberShield.
+A Linux kernel-level data-exfiltration guard. Built for INNOTECH26 (KIET tech fest), Category 08: CyberShield (Oct 2026).
 
 ## What it is
 
@@ -117,31 +117,13 @@ cd dashboard && npm install && npm start
 - Root attackers
 - A process whose thread-group leader exits while worker threads keep running (tag removed early)
 
-## Team tracks
+## Documentation
 
-- **K**: Kernel enforcement
-- **G**: Guard runtime & bridge
-- **D**: Demo kit & verification
-- **U**: Dashboard
-- **P**: Presentation
+New here, human or AI agent? Start with [AGENTS.md](AGENTS.md) (rules and commands), then [CONTEXT.md](CONTEXT.md) (history, current state, roadmap).
 
-## Who works where
-
-New here, human or AI agent? Start with [AGENTS.md](AGENTS.md). It is the entry point and links to everything else.
-
-| Person | Track | Owns | Person file(s) |
-|---|---|---|---|
-| Azaan | K — kernel enforcement | guard/bpf/ | [guard/docs/azaan.md](guard/docs/azaan.md) |
-| Hifza | G1 — guard core | guard/guard.py, guard/policy.py, tests/test_policy.py | [guard/docs/hifza.md](guard/docs/hifza.md), [policy/docs/hifza.md](policy/docs/hifza.md) |
-| Divyanshu | G2 — events and bridge | guard/events.py, bridge/, tests/test_events.py | [guard/docs/divyanshu.md](guard/docs/divyanshu.md), [bridge/docs/divyanshu.md](bridge/docs/divyanshu.md) |
-| Devansh | U — dashboard | dashboard/ | [dashboard/docs/devansh.md](dashboard/docs/devansh.md) |
-| Suyash | D — demo and verification; P — presentation | demo/, scripts/, tests/ (except test_policy.py, test_events.py), docs/presentation/ | [demo/docs/suyash.md](demo/docs/suyash.md), [policy/docs/suyash.md](policy/docs/suyash.md) |
-
-`policy/` has no single owner: Hifza owns the schema and validation, Suyash owns keeping the example file correct for the VM. Track P (presentation) is Suyash's second hat: five people, five tracks, and the runbook is already his. Reassign P if someone is genuinely free. Cross-track changes are logged in [docs/shared.md](docs/shared.md).
-
-## More
-
-- [docs/PRD.md](docs/PRD.md): product document
-- [ARCHITECTURE.md](ARCHITECTURE.md): components, contracts, decision logic
+- [CONTEXT.md](CONTEXT.md): what works today, what is planned, how the project got here
+- [ARCHITECTURE.md](ARCHITECTURE.md): components, the four contracts, decision logic, design decisions
 - [AGENTS.md](AGENTS.md): rules for developers and AI coding tools
-- [docs/PROJECT_BRIEF.md](docs/PROJECT_BRIEF.md): full design brief (wins over the PRD where they disagree)
+- [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md): symptoms and fixes
+- [docs/presentation/](docs/presentation/): demo runbook, demo-day runsheet, judge Q&A
+- [dashboard/README.md](dashboard/README.md): the Electron dashboard

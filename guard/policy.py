@@ -1,12 +1,10 @@
 # policy.py: parse and validate the SyscallGuard policy file.
-# Track: G1 (Guard runtime & bridge)
 # Contract: ARCHITECTURE.md Contract 2 (policy file).
 #
 # Stdlib only: this module must stay importable without bcc or root, so that
-# tests/test_policy.py runs anywhere (see policy/docs/hifza.md section 7).
+# tests/test_policy.py runs anywhere (`python3 -m unittest tests/test_policy.py`).
 #
-# Validation rules (Contract 2, plus the 2026-10-20 clarification in
-# docs/shared.md):
+# Validation rules (Contract 2 plus the 2026-10-20 clarifications):
 #   - `mode` is "audit" or "enforce"; a missing `mode` means "audit".
 #     A CLI --mode overrides the file.
 #   - `protect` must be present and non-empty; every path is absolute and

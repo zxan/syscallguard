@@ -41,7 +41,7 @@ Release files:
 - `SyscallGuard-0.1.0-x86_64.AppImage`: portable executable. Mark it executable if your file manager requests that, then open it.
 - `linux-unpacked/syscallguard`: directly runnable packaged binary; keep its entire adjacent folder intact.
 
-Double-clicking a packaged app starts the labelled demo by default while the backend tracks are unfinished. Pass `--bridge=ws://VM-IP:8765` or set `SG_BRIDGE_URL` to use the real feed; `--live` selects the default localhost real bridge. Explicit `--demo` always selects the mock feed.
+Double-clicking a packaged app starts the labelled demo by default by default. Pass `--bridge=ws://VM-IP:8765` or set `SG_BRIDGE_URL` to use the real feed; `--live` selects the default localhost real bridge. Explicit `--demo` always selects the mock feed.
 
 ```bash
 ./release/linux-unpacked/syscallguard

@@ -1,6 +1,6 @@
 # Judge Q&A
 
-Owned by Track P. Keep answers short enough to say in one breath.
+Keep answers short enough to say in one breath.
 
 | Question | Answer |
 |---|---|
