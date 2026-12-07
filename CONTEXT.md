@@ -102,7 +102,7 @@ Condensed from the original change log (`git show b57f8bc:docs/shared.md`). Appe
 
 Planned, in a sensible order. Nothing here is started; priorities are the owner's to change.
 
-1. **Hook C (`socket_sendmsg`), milestone M4.** Spec is the hook table in ARCHITECTURE.md. `bcc` auto-attaches it on load (no `guard.py` change expected; `solo`'s `guard.py` additionally checks a `REQUIRED_PROBES` list that would need the new probe). Then remove the "NOT BLOCKED" caveats (README, AGENTS.md, runbook, judge list) and the XFAIL handling in `attack_matrix.py`.
+1. **Hook C (`socket_sendmsg`), milestone M4.** Spec is the hook table in ARCHITECTURE.md. `bcc` auto-attaches it on load, but add its probe to `REQUIRED_PROBES` in `guard.py` (the fail-closed check ported from `solo` on 7 Dec; without the entry a missing hook C would not be noticed). Then remove the "NOT BLOCKED" caveats (README, AGENTS.md, runbook, judge list) and the XFAIL handling in `attack_matrix.py`.
 2. **Reconcile `main` and `solo`.** `main` stays the reference line. Optionally review `solo`'s `guard.py`/`policy.py`/`events.py` and its extra tests (e.g. `tests/fixtures/policy/`) for fixes worth porting, then retire `solo`.
 3. **Close the verification gaps:** run `tests/attack_matrix.py` in the VM and record the result; run the Electron dashboard against the real bridge on `main`; run `dashboard` `npm test` (not run in this cleanup).
 4. **Fix the inode-lapse gap:** protection silently ends if `.env` is replaced by rename. Re-resolve protected paths or watch for replacement.

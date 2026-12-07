@@ -20,6 +20,15 @@ import policy
 
 BPF_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "bpf")
 SG_MODE = {"audit": 1, "enforce": 2}   # SG_MODE_AUDIT / SG_MODE_ENFORCE in sg_common.h
+# Probes defined in syscallguard.bpf.c. bcc attaches every lsm__/raw_tracepoint__/tracepoint__
+# function itself when it loads the program; we only check they landed, as (bcc table, key).
+# Add the new probe here when a hook is added (e.g. hook C: ("lsm_fds", b"lsm__socket_sendmsg")).
+REQUIRED_PROBES = (
+    ("lsm_fds", b"lsm__file_open"),                      # hook A
+    ("lsm_fds", b"lsm__socket_connect"),                 # hook B
+    ("raw_tracepoint_fds", b"sched_process_fork"),       # hook D
+    ("tracepoint_fds", b"sched:sched_process_exit"),     # hook E
+)
 
 log = logging.getLogger("guard")
 stdout_open = True
@@ -60,6 +69,11 @@ def load_bpf(pol):
     from bcc import BPF   # here, so a missing bcc is a load failure like any other: ERROR + exit 3
     b = BPF(src_file=os.path.join(BPF_DIR, "syscallguard.bpf.c"),
             cflags=["-I" + BPF_DIR, "-fms-extensions"])   # 7.x headers need it: ARCHITECTURE.md implementation notes
+    # Fail closed: a hook that silently did not attach would leave enforce mode enforcing nothing.
+    for table, key in REQUIRED_PROBES:
+        if key not in getattr(b, table):
+            raise RuntimeError(f"probe {key.decode()} did not attach")
+    log.debug("attached: %s", ", ".join(k.decode() for _, k in REQUIRED_PROBES))
 
     # Hard order: the kernel treats an unset config (mode 0) as enforce, so the allowlist and
     # the mode must be in place before anything can be tagged. protected_inodes goes last.

@@ -101,19 +101,19 @@ def _read_toml(path: str | os.PathLike[str]) -> dict:
 
 def _build(data: dict, mode_override: str | None, source: str) -> Policy:
     if not isinstance(data, dict):  # pragma: no cover - tomllib always gives a dict
-        raise PolicyError(f"policy file {source} must be a table")
+        raise PolicyError(f"{source}: policy file must be a table")
 
     unknown = sorted(set(data) - KNOWN_KEYS)
     if unknown:
         raise PolicyError(
-            f"unknown key{'s' if len(unknown) > 1 else ''} in policy: "
+            f"{source}: unknown key{'s' if len(unknown) > 1 else ''} in policy: "
             f"{', '.join(repr(k) for k in unknown)} "
             f"(known keys: {', '.join(sorted(KNOWN_KEYS))})"
         )
 
-    mode = _mode(data, mode_override)
-    protect, inodes, inode_paths = _protect(data)
-    allow, allow_v4, allow_v6 = _allow(data)
+    mode = _mode(data, mode_override, source)
+    protect, inodes, inode_paths = _protect(data, source)
+    allow, allow_v4, allow_v6 = _allow(data, source)
     return Policy(
         mode=mode,
         protect=protect,
@@ -125,31 +125,31 @@ def _build(data: dict, mode_override: str | None, source: str) -> Policy:
     )
 
 
-def _mode(data: dict, mode_override: str | None) -> str:
+def _mode(data: dict, mode_override: str | None, source: str) -> str:
     # The file value is validated even when the CLI overrides it: a file with a
     # bad mode is malformed, and rejecting it keeps the error message honest.
     if "mode" in data:
         value = data["mode"]
         if not isinstance(value, str) or value not in MODES:
             raise PolicyError(
-                f"invalid mode {value!r}: expected one of {', '.join(MODES)}"
+                f"{source}: invalid mode {value!r}: expected one of {', '.join(MODES)}"
             )
     else:
         value = DEFAULT_MODE
     return mode_override if mode_override is not None else value
 
 
-def _protect(data: dict) -> tuple[list[str], list[int], dict[int, str]]:
+def _protect(data: dict, source: str) -> tuple[list[str], list[int], dict[int, str]]:
     if "protect" not in data:
         raise PolicyError(
-            "policy is missing the required 'protect' key: it must list at least one file"
+            f"{source}: policy is missing the required 'protect' key: it must list at least one file"
         )
 
     raw = data["protect"]
     if not isinstance(raw, list):
-        raise PolicyError(f"'protect' must be a list of paths, got {type(raw).__name__}")
+        raise PolicyError(f"{source}: 'protect' must be a list of paths, got {type(raw).__name__}")
     if not raw:
-        raise PolicyError("'protect' must not be empty: no file would be protected")
+        raise PolicyError(f"{source}: 'protect' must not be empty: no file would be protected")
 
     protect: list[str] = []
     inodes: list[int] = []
@@ -157,17 +157,16 @@ def _protect(data: dict) -> tuple[list[str], list[int], dict[int, str]]:
     for entry in raw:
         if not isinstance(entry, str):
             raise PolicyError(
-                f"'protect' entry must be a string, got {type(entry).__name__}: {entry!r}"
+                f"{source}: 'protect' entry must be a string, got {type(entry).__name__}: {entry!r}"
             )
         if not os.path.isabs(entry):
-            raise PolicyError(f"'protect' path must be absolute: {entry!r}")
+            raise PolicyError(f"{source}: 'protect' path must be absolute: {entry!r}")
         try:
-            # os.stat follows symlinks: the inode is the real file's, so an
-            # editor that replaces the file does not silently unprotect it.
+            # os.stat follows symlinks: guard.py protects the real file.
             st = os.stat(entry)
         except OSError as exc:
             raise PolicyError(
-                f"'protect' path does not exist or cannot be read: {entry!r} "
+                f"{source}: 'protect' path does not exist or cannot be read: {entry!r} "
                 f"({exc.strerror or exc})"
             ) from None
         protect.append(entry)
@@ -176,10 +175,10 @@ def _protect(data: dict) -> tuple[list[str], list[int], dict[int, str]]:
     return protect, inodes, inode_paths
 
 
-def _allow(data: dict) -> tuple[list[str], list[ipaddress.IPv4Network], list[ipaddress.IPv6Network]]:
+def _allow(data: dict, source: str) -> tuple[list[str], list[ipaddress.IPv4Network], list[ipaddress.IPv6Network]]:
     raw = data.get("allow", [])
     if not isinstance(raw, list):
-        raise PolicyError(f"'allow' must be a list of CIDRs, got {type(raw).__name__}")
+        raise PolicyError(f"{source}: 'allow' must be a list of CIDRs, got {type(raw).__name__}")
 
     allow: list[str] = []
     allow_v4: list[ipaddress.IPv4Network] = []
@@ -189,12 +188,12 @@ def _allow(data: dict) -> tuple[list[str], list[ipaddress.IPv4Network], list[ipa
         # as 5 would silently become 0.0.0.5/32. Check the type first.
         if not isinstance(entry, str):
             raise PolicyError(
-                f"'allow' entry must be a string, got {type(entry).__name__}: {entry!r}"
+                f"{source}: 'allow' entry must be a string, got {type(entry).__name__}: {entry!r}"
             )
         try:
             net = ipaddress.ip_network(entry, strict=False)
         except ValueError as exc:
-            raise PolicyError(f"'allow' entry is not a valid CIDR: {entry!r} ({exc})") from None
+            raise PolicyError(f"{source}: 'allow' entry is not a valid CIDR: {entry!r} ({exc})") from None
         allow.append(entry)
         if net.version == 4:
             allow_v4.append(net)
