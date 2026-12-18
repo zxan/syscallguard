@@ -1,6 +1,5 @@
 /*
  * syscallguard.bpf.c: all SyscallGuard eBPF hooks and maps (compiled by bcc at load time).
- * Track: K (Kernel enforcement)
  * Contract: ARCHITECTURE.md Contract 1 (sg_common.h structs, map names) and the Hooks /
  *           Decision logic sections. Map names are part of the contract: guard.py looks them up.
  *
@@ -11,6 +10,8 @@
 #include <linux/net.h>
 #include <linux/in.h>
 #include <linux/in6.h>
+/* <net/sock.h> pulls in the kernel's linux/bpf.h, which on 7.2 names symbols bcc's
+ * bundled header lacks. Stubbed only to compile; nothing here reads them. */
 #ifndef BPF_F_CPU
 #define BPF_F_CPU (1ULL << 3)
 #define BPF_F_ALL_CPUS (1ULL << 4)
@@ -201,15 +202,11 @@ LSM_PROBE(socket_connect, struct socket *sock, struct sockaddr *address, int add
     return check_dest(family, addr, bpf_ntohs(port), SG_HOOK_CONNECT);
 }
 
-/* Hook C: every send on a socket (send, sendto, sendmsg, write, sendfile, splice).
- * Closes the two holes hook B leaves:
- *   - UDP sendto/sendmsg, which never calls connect();
- *   - a socket connected BEFORE the process read the secret ("preconnect").
- * Never emits ALLOW: it fires on every packet-sized write and would flood the log. */
+/* Hook C: any send on a socket. Catches UDP sendto (never connects) and a socket
+ * connected before the secret was read. Silent on allowed sends: it fires per write. */
 LSM_PROBE(socket_sendmsg, struct socket *sock, struct msghdr *msg, int size)
 {
-    /* Fast path first: this hook runs for every send on the machine, including ssh and the
-     * bridge. Untagged processes pay exactly one hash lookup. */
+    /* Fast path: this runs on every send on the machine. One hash lookup, then out. */
     u32 tgid = bpf_get_current_pid_tgid() >> 32;
     if (!tagged.lookup(&tgid))
         return 0;
@@ -222,7 +219,6 @@ LSM_PROBE(socket_sendmsg, struct socket *sock, struct msghdr *msg, int size)
     if (sk)
         bpf_probe_read_kernel(&pport, sizeof(pport), &sk->__sk_common.skc_dport);
 
-    /* msg_name is the kernel copy of the user's sockaddr (sendto/sendmsg), or NULL. */
     void *name = NULL;
     int namelen = 0;
     bpf_probe_read_kernel(&name, sizeof(name), &msg->msg_name);
@@ -231,10 +227,9 @@ LSM_PROBE(socket_sendmsg, struct socket *sock, struct msghdr *msg, int size)
     u8 addr[16] = {};
     u16 family = 0, port = 0;
 
-    /* Which destination is real? An ESTABLISHED stream socket ignores msg_name, so
-     * sendto(fd, secret, 127.0.0.1) on a socket preconnected to the attacker must be judged
-     * by the peer, not by the loopback address it claims. Otherwise msg_name wins
-     * (UDP sendto, TCP Fast Open). */
+    /* An established stream socket ignores msg_name, so sendto(fd, secret, 127.0.0.1) on a
+     * socket connected to the attacker must be judged by the peer, not the claimed address.
+     * Otherwise msg_name is the destination (UDP sendto, TCP Fast Open). */
     if (name && namelen >= (int)sizeof(u16) && !(stype == SOCK_STREAM && pport != 0)) {
         bpf_probe_read_kernel(&family, sizeof(family), name);
         if (family == AF_INET) {
