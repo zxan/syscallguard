@@ -32,7 +32,7 @@ bridge/            bridge.py: stdin JSON lines -> WebSocket, with SNAPSHOT and -
 dashboard/         Electron + React + Vite + TypeScript app (own README, docs/)
 demo/              agent.py, internal_api.py, attacker.py, reset.sh, up.sh, solo-policy.toml, REAL_AGENT.md, project/ (fake .env)
 tests/             test_policy.py, test_events.py, test_bridge.py (unprivileged); attack_matrix.py (root, VM)
-scripts/           check_env.sh, lsm_smoke_test.py, learn_allowlist.py
+scripts/           check_env.sh, lsm_smoke_test.py, learn_allowlist.py, bench_overhead.py
 ```
 
 ## Contracts are law
@@ -89,6 +89,11 @@ demo/reset.sh
 # Tests
 python3 -m unittest tests/test_policy.py tests/test_events.py tests/test_bridge.py   # unprivileged, anywhere
 sudo python3 tests/attack_matrix.py --target 192.168.122.1:9999 # VM only
+
+# Overhead on untagged processes (VM, unprivileged; fresh shell)
+python3 scripts/bench_overhead.py run -o off.json           # guard stopped
+python3 scripts/bench_overhead.py run -o on.json            # guard running in another terminal
+python3 scripts/bench_overhead.py compare off.json on.json
 ```
 
 Dashboard details: [dashboard/README.md](dashboard/README.md), [dashboard/docs/CONNECTING.md](dashboard/docs/CONNECTING.md), [dashboard/docs/DESIGN.md](dashboard/docs/DESIGN.md) (read before changing any UI).

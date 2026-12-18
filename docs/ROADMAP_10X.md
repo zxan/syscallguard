@@ -79,7 +79,7 @@ Done in userspace: `up.sh` now tees every event to `/tmp/syscallguard/events.jso
 Today a blocked agent sees `EPERM` and may retry or "work around" it. Claude Code supports hooks that run after a tool call: a tiny hook that reads the bridge's last `BLOCK` for that process tree and returns "blocked by SyscallGuard policy: exfiltration of .env to X; do not retry". The agent then explains the block to the user instead of fighting it. Nobody else in the BPF LSM space does agent-aware feedback: it's a genuine novelty point.
 
 ### 2.7 Measure the overhead (impact: medium · effort: 2 hours)
-Hook C fires on **every** send on the box, so "one hash lookup" now needs a number. Benchmark: 1M `sendto()` on loopback, untagged, guard off vs on; plus `iperf3` throughput. Put the result on the feasibility slide.
+Hook C fires on **every** send on the box, so "one hash lookup" now needs a number. Benchmark: 1M `sendto()` on loopback, untagged, guard off vs on; plus `iperf3` throughput. Put the result on the feasibility slide. Harness: `scripts/bench_overhead.py` (not yet run in the VM).
 
 ### 2.8 Taint through pipes and temp files (S2)
 You parked this, correctly, for judges. It's still the biggest *technical* gap (`cat .env | curl`, and s1ngularity's `/tmp/inventory.txt` staging). Do it only after 2.2–2.4; it touches the hottest paths (`file_permission`).
