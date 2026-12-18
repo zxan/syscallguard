@@ -22,10 +22,11 @@ BPF_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "bpf")
 SG_MODE = {"audit": 1, "enforce": 2}   # SG_MODE_AUDIT / SG_MODE_ENFORCE in sg_common.h
 # Probes defined in syscallguard.bpf.c. bcc attaches every lsm__/raw_tracepoint__/tracepoint__
 # function itself when it loads the program; we only check they landed, as (bcc table, key).
-# Add the new probe here when a hook is added (e.g. hook C: ("lsm_fds", b"lsm__socket_sendmsg")).
+# Add the new probe here when a hook is added.
 REQUIRED_PROBES = (
     ("lsm_fds", b"lsm__file_open"),                      # hook A
     ("lsm_fds", b"lsm__socket_connect"),                 # hook B
+    ("lsm_fds", b"lsm__socket_sendmsg"),                 # hook C
     ("raw_tracepoint_fds", b"sched_process_fork"),       # hook D
     ("tracepoint_fds", b"sched:sched_process_exit"),     # hook E
 )

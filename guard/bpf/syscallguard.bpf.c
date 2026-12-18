@@ -4,8 +4,6 @@
  * Contract: ARCHITECTURE.md Contract 1 (sg_common.h structs, map names) and the Hooks /
  *           Decision logic sections. Map names are part of the contract: guard.py looks them up.
  *
- * TODO (M4 Sendmsg):
- *   - Hook C: LSM_PROBE(socket_sendmsg): msg_name if set, else connected peer from sk_common
  * TODO (S1 Stretch, after M7): socket_create denies AF_PACKET/SOCK_RAW for tagged processes
  */
 #include <linux/fs.h>
@@ -13,6 +11,7 @@
 #include <linux/net.h>
 #include <linux/in.h>
 #include <linux/in6.h>
+#include <net/sock.h>
 #include "sg_common.h"
 
 /* Contract 1 maps. All six are declared now so guard.py can fill them from M1 on. */
@@ -191,4 +190,73 @@ LSM_PROBE(socket_connect, struct socket *sock, struct sockaddr *address, int add
         port = sin6.sin6_port;
     }
     return check_dest(family, addr, bpf_ntohs(port), SG_HOOK_CONNECT);
+}
+
+/* Hook C: every send on a socket (send, sendto, sendmsg, write, sendfile, splice).
+ * Closes the two holes hook B leaves:
+ *   - UDP sendto/sendmsg, which never calls connect();
+ *   - a socket connected BEFORE the process read the secret ("preconnect").
+ * Also covers TCP Fast Open, whose implicit connect never reaches hook B.
+ * Never emits ALLOW: it fires on every packet-sized write and would flood the log. */
+LSM_PROBE(socket_sendmsg, struct socket *sock, struct msghdr *msg, int size)
+{
+    /* Fast path first: this hook runs for every send on the machine, including ssh and the
+     * bridge. Untagged processes pay exactly one hash lookup. */
+    u32 tgid = bpf_get_current_pid_tgid() >> 32;
+    if (!tagged.lookup(&tgid))
+        return 0;
+
+    short stype = 0;
+    struct sock *sk = NULL;
+    u16 pport = 0;   /* connected peer's port, network order; 0 = not connected */
+    bpf_probe_read_kernel(&stype, sizeof(stype), &sock->type);
+    bpf_probe_read_kernel(&sk, sizeof(sk), &sock->sk);
+    if (sk)
+        bpf_probe_read_kernel(&pport, sizeof(pport), &sk->__sk_common.skc_dport);
+
+    /* msg_name is the kernel copy of the user's sockaddr (sendto/sendmsg), or NULL. */
+    void *name = NULL;
+    int namelen = 0;
+    bpf_probe_read_kernel(&name, sizeof(name), &msg->msg_name);
+    bpf_probe_read_kernel(&namelen, sizeof(namelen), &msg->msg_namelen);
+
+    u8 addr[16] = {};
+    u16 family = 0, port = 0;
+
+    /* Which destination is real? An ESTABLISHED stream socket ignores msg_name, so
+     * sendto(fd, secret, 127.0.0.1) on a socket preconnected to the attacker must be judged
+     * by the peer, not by the loopback address it claims. Otherwise msg_name wins
+     * (UDP sendto, TCP Fast Open). */
+    if (name && namelen >= (int)sizeof(u16) && !(stype == SOCK_STREAM && pport != 0)) {
+        bpf_probe_read_kernel(&family, sizeof(family), name);
+        if (family == AF_INET) {
+            struct sockaddr_in sin = {};
+            if (namelen < (int)sizeof(sin))
+                return 0;   /* the kernel rejects it with EINVAL after us */
+            bpf_probe_read_kernel(&sin, sizeof(sin), name);
+            __builtin_memcpy(addr, &sin.sin_addr.s_addr, 4);
+            port = sin.sin_port;
+        } else if (family == AF_INET6) {
+            struct sockaddr_in6 sin6 = {};
+            if (namelen < 24)
+                return 0;
+            bpf_probe_read_kernel(&sin6, 24, name);
+            __builtin_memcpy(addr, &sin6.sin6_addr, 16);
+            port = sin6.sin6_port;
+        } else {
+            return 0;   /* AF_UNIX etc.: known gap */
+        }
+    } else if (sk && pport != 0) {
+        bpf_probe_read_kernel(&family, sizeof(family), &sk->__sk_common.skc_family);
+        if (family == AF_INET)
+            bpf_probe_read_kernel(addr, 4, &sk->__sk_common.skc_daddr);
+        else if (family == AF_INET6)
+            bpf_probe_read_kernel(addr, 16, &sk->__sk_common.skc_v6_daddr);
+        else
+            return 0;
+        port = pport;
+    } else {
+        return 0;   /* unconnected with no destination: the kernel fails it (EDESTADDRREQ) */
+    }
+    return check_dest(family, addr, bpf_ntohs(port), SG_HOOK_SENDMSG);
 }
