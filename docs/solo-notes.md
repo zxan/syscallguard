@@ -1,4 +1,4 @@
-> **From the `solo` branch.** Log of the fallback build, kept because it holds VM lessons and the M7 freeze record. Its branch rules ("never merge either direction", "never edit guard/bpf") apply to the `solo` worktree only. Context for both lines of work: [CONTEXT.md](../CONTEXT.md).
+> **From the retired `solo` branch** (deleted 19 Dec 2026; its code is the tag `solo-oct-freeze`). Log of the fallback build, kept because it holds VM lessons and the M7 freeze record. Its branch rules ("never merge either direction", "never edit guard/bpf") apply to the `solo` worktree only. Context for both lines of work: [CONTEXT.md](../CONTEXT.md).
 
 # Solo branch notes
 Fallback build of SyscallGuard on branch `solo`. Team build lives on `main`.

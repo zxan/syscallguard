@@ -30,6 +30,7 @@ Full rules, commands and known gaps: [AGENTS.md](AGENTS.md). Interfaces and desi
 | 6 Dec | Repo cleanup: per-person docs, the PRD, the design brief and the shared change log removed (recoverable from git); stale merged branches deleted; this file written. No code behaviour changed. |
 | 18 Dec | Branch `feat/hook-c-and-10x` created: hook C, `demo/up.sh`, supply-chain scenario, real-agent kit, `sendtolie` mode, `learn_allowlist.py`, `docs/ROADMAP_10X.md`. |
 | 19 Dec | Hook C verified in the VM (kernel 7.2.10-200.fc44): three LSM programs attached; audit mode gave `WOULD_BLOCK hook=sendmsg`; enforce mode blocked `udp`, `preconnect`, `sendtolie`, `direct` and `supply` with nothing reaching the attacker; the untagged control connected; `attack_matrix.py` all PASS, zero XFAIL. |
+| 19 Dec | `feat/hook-c-and-10x` merged to `main` and deleted (tag `hook-c-verified`). `solo` retired (tag `solo-oct-freeze`). First overhead benchmark. Contract 2 clarified twice. |
 
 The original per-person files (milestones, work logs, prompts), `docs/PRD.md`, `docs/PROJECT_BRIEF.md` (the full original design brief) and `docs/shared.md` (the cross-track change log) are recoverable from git: `git show b57f8bc:<path>`, for example `git show b57f8bc:guard/docs/azaan.md`.
 
@@ -62,24 +63,21 @@ Unprivileged tests, 19 Dec: `python3 -m unittest tests/test_policy.py tests/test
 | S1 Stretch | `socket_create` denies `AF_PACKET`/`SOCK_RAW` for tagged processes | Not started (dashboard has mock-only payloads) |
 | S2 Stretch | `file_permission` hook: pipe/file taint propagation, so `cat .env \| curl ...` is blocked | Not started (dashboard has mock-only payloads) |
 
-## 4. Two lines of implementation: `main` and `solo`
+## 4. The retired `solo` line
 
-This is the most important thing to understand before merging or branching.
+`main` is the only line of development. From 19 to 21 Oct a second, independent build lived on a branch called `solo`, in its own worktree: its own `guard.py`, `policy.py`, `events.py` and `bridge.py` against the same four contracts, plus a plain static Vite dashboard instead of Electron. **The M7 freeze (VM snapshot `m7-freeze`, three cold runs, backup video) was done there, not on `main`.**
 
-- **`main`** is the integrated "team build": kernel + `guard.py`/`policy.py`/`events.py`/`bridge.py` written per person, the Electron dashboard, demo kit, runbook.
-- **`solo`** (22 commits not on `main`, 32 behind) is a fallback build made on 19-21 Oct, checked out as a git worktree at `~/projects/syscallguard-solo`. It carries its own versions of `guard.py`, `policy.py`, `events.py`, `bridge.py`, a plain static Vite dashboard (no Electron), policy test fixtures, a run sheet and notes. **The M7 freeze (snapshot, cold runs, backup video) was done on `solo`.**
-- `guard/bpf/` was identical on both until 18 Dec; only `main`'s line has hook C. The Python files differ substantially: same contracts, different code.
-- The merged branches `fix/demo-ready`, `track/guard` and `track/kernel` were deleted locally and on `origin` on 6 Dec; `main` and `solo` are the only branches.
+It was retired on 19 Dec 2026 and the branch deleted, locally and on `origin`. Its final commit is preserved as the annotated tag **`solo-oct-freeze`** (`git show solo-oct-freeze`, `git checkout solo-oct-freeze`). Only `main` has hook C, which settles the question of which implementation is canonical.
 
-**Brought over to `main` on 7 Dec (`main`'s own files left as they were):** `tests/test_bridge.py` (rewritten against `main`'s `Bridge` class), `docs/solo-notes.md`, `docs/presentation/solo-runsheet.md`, `demo/solo-policy.toml`. **Not brought over:** `solo`'s `guard.py`/`policy.py`/`events.py`/`bridge.py` and their tests (`tests/test_events.py`, `tests/test_policy.py`, `tests/fixtures/policy/`), which target the other implementation; and its static dashboard sources (`dashboard/src/banner.ts`, `banner.test.ts`, `env.d.ts`, `style.css`), which belong to a different build and would clash with `main`'s dashboard.
+Already taken from it into `main` on 7 Dec: `tests/test_bridge.py` (rewritten against `main`'s `Bridge` class), `docs/solo-notes.md`, `docs/presentation/solo-runsheet.md`, `demo/solo-policy.toml`. Deliberately not taken: its Python modules and their tests, and its static dashboard sources, which target the other build and would clash.
 
-Decision still open (section 7): which Python implementation is canonical. `main` is the original and stays the reference. Do not merge `solo` wholesale: the files conflict.
+Other retired branches: `fix/demo-ready`, `track/guard` and `track/kernel` (deleted 6 Dec, fully merged); `feat/hook-c-and-10x` (deleted 19 Dec after merging, tagged **`hook-c-verified`** at the VM-verified commit).
 
 ## 5. Environment
 
 - Host: Fedora laptop, repo at `~/projects/syscallguard`. Runs the dashboard and `demo/attacker.py` (port 9999). Attacker must be on the host: loopback is allowlisted, so an attacker on localhost is never blocked.
 - VM: libvirt domain `fed`, Fedora, kernel 7.2.10-200.fc44 (the recorded runs were done on this kernel; updating it is untested), BPF LSM active, user `inno`. Reachable from the host at the address in `hostname -I` (recorded as `192.168.122.174`). From the VM the host is `192.168.122.1`.
-- VM repo locations: `~/syscallguard` (clone of this repo, used for `main`), `~/syscallguard-solo` (virtiofs mount of the host `solo` worktree; edits happen on the host).
+- VM repo location: `~/syscallguard`, a clone of this repo. The VM's `~/syscallguard-solo` was a virtiofs mount of the host `solo` worktree, which was removed on 19 Dec; the mount is now empty and the share can be dropped.
 - Snapshot `m7-freeze` (libvirt) is the known-good state: `virsh -c qemu:///system snapshot-revert fed m7-freeze`.
 - Policy: copy `policy/policy.example.toml` to `policy/policy.toml` (gitignored) and point `protect` at the VM's real `demo/project/.env`. Tests that run the guard must run from the checkout whose `.env` inode is protected, or nothing gets tagged.
 - Firewall: host `sudo firewall-cmd --zone=libvirt --add-port=9999/tcp --add-port=9999/udp`; VM `sudo firewall-cmd --add-port=8765/tcp`.
@@ -110,7 +108,6 @@ The roadmap is [docs/ROADMAP_10X.md](docs/ROADMAP_10X.md), section 2.
 
 Open questions:
 
-- Which implementation is canonical, `main` or `solo`? (section 4)
 - A broad IPv6 `allow` range such as `::/0` still will not match a mapped destination, for the same reason mapped entries are now rejected. Narrow entries are rejected with a clear error; this broad case is not. Worth closing?
 - Hook C has no mode that sends to a mapped address via `msg_name`, so only hook B's mapped handling is covered by a test (`agent.py --mode ipv6`, verified 19 Dec).
 - Is the VM's static IP really fixed? `solo-notes` say it was set static; `demo-day.md` says to check every boot.
@@ -125,7 +122,7 @@ Open questions:
 | `CONTEXT.md` | History, state, roadmap (this file) | every milestone or decision |
 | `docs/ROADMAP_10X.md` | Roadmap, hook C verification steps, new gaps | as priorities change |
 | `docs/TROUBLESHOOTING.md` | Failure symptoms and fixes | when you learn a new one |
-| `docs/solo-notes.md`, `docs/presentation/solo-runsheet.md` | Log and run sheet from the `solo` build (VM lessons, M7 record) | frozen |
+| `docs/solo-notes.md`, `docs/presentation/solo-runsheet.md` | Log and run sheet from the retired `solo` build (VM lessons, M7 record) | frozen |
 | `docs/presentation/` | Demo runbook, runsheet, judge Q&A | when the demo changes |
 | `dashboard/README.md`, `dashboard/docs/` | Dashboard run, connect, design rules | with the dashboard |
 

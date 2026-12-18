@@ -1,4 +1,4 @@
-> **From the `solo` branch (21 Oct 2026), the run sheet used for the M7 freeze.** Paths refer to the solo worktree (`~/projects/syscallguard-solo` on the host, `/home/inno/syscallguard-solo` virtiofs mount in the VM) and `demo/solo-policy.toml`. For the `main` checkout see [demo-runbook.md](demo-runbook.md) and [demo-day.md](demo-day.md).
+> **From the retired `solo` branch (21 Oct 2026), the run sheet used for the M7 freeze.** The branch is gone; its code is the tag `solo-oct-freeze`. Paths refer to the solo worktree (`~/projects/syscallguard-solo` on the host, `/home/inno/syscallguard-solo` virtiofs mount in the VM) and `demo/solo-policy.toml`. For the `main` checkout see [demo-runbook.md](demo-runbook.md) and [demo-day.md](demo-day.md).
 
 # SyscallGuard — demo run sheet
 
