@@ -11,6 +11,15 @@
 #include <linux/net.h>
 #include <linux/in.h>
 #include <linux/in6.h>
+#ifndef BPF_F_CPU
+#define BPF_F_CPU (1ULL << 3)
+#define BPF_F_ALL_CPUS (1ULL << 4)
+#define BPF_TRACE_FENTRY_MULTI 100
+#define BPF_TRACE_FEXIT_MULTI 101
+#define BPF_TRACE_FSESSION 102
+#define BPF_TRACE_FSESSION_MULTI 103
+struct bpf_task_work { unsigned long long __opaque; } __attribute__((aligned(8)));
+#endif
 #include <net/sock.h>
 #include "sg_common.h"
 

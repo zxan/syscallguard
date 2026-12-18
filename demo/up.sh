@@ -36,7 +36,7 @@ status() {
     if pgrep -f "$p" >/dev/null; then echo "  up    $p"; else echo "  DOWN  $p"; fi
   done
   if sudo -n true 2>/dev/null; then
-    echo "  LSM programs loaded: $(sudo -n bpftool prog list 2>/dev/null | grep -c 'lsm__' || true) (expect 3)"
+    echo "  LSM programs loaded: $(sudo -n bpftool prog list 2>/dev/null | grep -cE 'lsm  name (file_open|socket_connect|socket_sendmsg)' || true) (expect 3)"
   fi
   [ -s "$LOG/guard.err" ] && echo "  guard: $(tail -1 "$LOG/guard.err")"
   return 0
