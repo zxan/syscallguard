@@ -102,6 +102,7 @@ Condensed from the original change log (`git show b57f8bc:docs/shared.md`). Appe
 - 19 Dec: Hook C (`socket_sendmsg`) implemented and verified. It never emits `ALLOW`. TCP Fast Open is expected to be covered but is untested: `MSG_FASTOPEN` skips `security_socket_connect`, yet still reaches `security_socket_sendmsg`, where an unconnected stream socket is judged by `msg_name`. That is reasoning, not a run.
 - 19 Dec: On 7.2.10-200.fc44, `<net/sock.h>` needs six symbols bcc's bundled header lacks. They are stubbed above the include in `syscallguard.bpf.c`, guarded by `#ifndef BPF_F_CPU` (details: `docs/ROADMAP_10X.md` section 1a).
 - 19 Dec: Hook C judges a connected stream socket by its peer, not by `msg_name`, because the kernel ignores a `sendto` address on an established TCP socket. Regression test: `agent.py --mode sendtolie`.
+- 19 Dec: Contract 2 pins two cases down. An invalid `mode` in the policy file is rejected even when a valid `--mode` overrides it (a security loader fails loudly rather than guessing); this was already the behaviour and is now the decision. An IPv4-mapped IPv6 range in `allow` is rejected, because `check_dest` folds mapped destinations into IPv4 before the lookup and such an entry would never be matched.
 
 ## 7. Roadmap and open questions
 
@@ -110,8 +111,8 @@ The roadmap is [docs/ROADMAP_10X.md](docs/ROADMAP_10X.md), section 2.
 Open questions:
 
 - Which implementation is canonical, `main` or `solo`? (section 4)
-- Should a valid CLI `--mode` override accept a policy file whose own `mode` value is invalid? Current behaviour: the file is validated first, so it is rejected. Changing it needs a `contract:` commit.
-- An IPv4-mapped entry in `allow` (e.g. `::ffff:10.0.0.0/104`) is never consulted, because the hooks convert mapped addresses to IPv4 before the lookup. It fails closed. Should `policy.py` reject or convert it? Either needs a `contract:` commit.
+- A broad IPv6 `allow` range such as `::/0` still will not match a mapped destination, for the same reason mapped entries are now rejected. Narrow entries are rejected with a clear error; this broad case is not. Worth closing?
+- Hook C has no mode that sends to a mapped address via `msg_name`, so only hook B's mapped handling is covered by a test (`agent.py --mode ipv6`, verified 19 Dec).
 - Is the VM's static IP really fixed? `solo-notes` say it was set static; `demo-day.md` says to check every boot.
 
 ## 8. How this documentation is organised

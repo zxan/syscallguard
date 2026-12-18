@@ -153,6 +153,20 @@ class TestInvalidPolicies(PolicyTestCase):
             self.assertIn(fragment, message)
         return message
 
+    def test_ipv4_mapped_allow_entry_is_rejected(self):
+        # Would land in allow_v6 and never be consulted: the hooks normalise
+        # mapped addresses to IPv4 before the lookup.
+        for entry, hint in (("::ffff:10.0.0.0/104", "10.0.0.0/8"),
+                            ("::ffff:127.0.0.1/128", "127.0.0.1/32"),
+                            ("::ffff:0:0/96", "0.0.0.0/0")):
+            with self.subTest(entry=entry):
+                path = self.write_policy(allow=[entry])
+                self.assertRejected(path, entry, "IPv4-mapped", hint)
+
+    def test_plain_ipv6_allow_entries_are_still_accepted(self):
+        pol = load_policy(self.write_policy(allow=["::1/128", "fd00::/8", "::/0"]))
+        self.assertEqual([str(n) for n in pol.allow_v6], ["::1/128", "fd00::/8", "::/0"])
+
     def test_invalid_mode_is_rejected(self):
         path = self.write_policy(mode="block")
         self.assertRejected(path, "mode", "block")
@@ -219,6 +233,14 @@ class TestInvalidPolicies(PolicyTestCase):
     def test_invalid_toml_is_rejected(self):
         path = self.write_raw("mode = \nprotect = [\n")
         self.assertRejected(path, "TOML")
+
+    def test_invalid_file_mode_is_rejected_even_with_a_valid_override(self):
+        # Decided 19 Dec: a security loader fails loudly on a malformed file
+        # rather than letting --mode paper over it.
+        path = self.write_policy(mode="block")
+        with self.assertRaises(PolicyError) as ctx:
+            load_policy(path, mode_override="audit")
+        self.assertIn("block", str(ctx.exception))
 
     def test_invalid_mode_override_is_rejected(self):
         path = self.write_policy()

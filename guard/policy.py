@@ -11,7 +11,10 @@
 #     exists. os.stat follows symlinks, so the real file is protected and the
 #     inode is the target's.
 #   - `allow` may be missing (treated as empty) or empty; every entry is a
-#     string that parses with ipaddress.ip_network(strict=False).
+#     string that parses with ipaddress.ip_network(strict=False). An
+#     IPv4-mapped IPv6 range is rejected: the hooks normalise mapped
+#     addresses to IPv4, so such an entry would never be matched.
+#   - An invalid `mode` in the file is rejected even when --mode overrides it.
 #   - Unknown keys are rejected.
 # On any error: one clear message to stderr naming the key and the value,
 # then exit 2.
@@ -194,6 +197,15 @@ def _allow(data: dict, source: str) -> tuple[list[str], list[ipaddress.IPv4Netwo
             net = ipaddress.ip_network(entry, strict=False)
         except ValueError as exc:
             raise PolicyError(f"{source}: 'allow' entry is not a valid CIDR: {entry!r} ({exc})") from None
+        # The hooks fold ::ffff:a.b.c.d into IPv4 before the lookup, so a mapped
+        # entry would sit in allow_v6 and never be consulted. Reject it rather
+        # than convert: the prefix arithmetic (/104 -> /8) is easy to get wrong.
+        if net.version == 6 and net.network_address.ipv4_mapped is not None:
+            raise PolicyError(
+                f"{source}: 'allow' entry {entry!r} is an IPv4-mapped IPv6 range, which would "
+                f"never be matched: write it as plain IPv4 "
+                f"(e.g. {net.network_address.ipv4_mapped}/{max(net.prefixlen - 96, 0)})"
+            )
         allow.append(entry)
         if net.version == 4:
             allow_v4.append(net)

@@ -173,6 +173,10 @@ A missing allow key is treated as empty (most restrictive reading).
 A missing protect key is rejected, same as an empty one.
 allow entries must be strings. Non-string entries are rejected — an integer like 5 would otherwise silently become 0.0.0.5/32.
 
+An invalid `mode` in the file is rejected even when a valid `--mode` overrides it: the file is validated first, so a malformed policy fails loudly instead of being papered over.
+
+An IPv4-mapped IPv6 range in `allow` (`::ffff:10.0.0.0/104`) is rejected. `check_dest` folds mapped destinations into IPv4 before the lookup, so such an entry would sit in `allow_v6` and never be matched. Write it as plain IPv4. A broad IPv6 range such as `::/0` is still accepted and still will not match a mapped destination for the same reason.
+
 ## Contract 3: Guard CLI and JSON event schema (stdout of `guard.py`)
 
 ```
