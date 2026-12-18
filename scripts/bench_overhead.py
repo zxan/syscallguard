@@ -40,7 +40,8 @@ def sendto_ns(sends, rounds):
         sink.bind(("127.0.0.1", 0))   # never read: the kernel drops once full, same in both runs
         addr, payload, sendto = sink.getsockname(), b"x" * 64, tx.sendto
         results = []
-        for _ in range(rounds + 1):
+        for i in range(rounds + 1):
+            print(f"sendto round {i}/{rounds}" if i else "sendto warm-up", file=sys.stderr, flush=True)
             start = time.perf_counter_ns()
             for _ in range(sends):
                 sendto(payload, addr)
@@ -53,13 +54,14 @@ def iperf3_gbps(seconds, rounds):
         print("iperf3 not installed, skipping throughput (sudo dnf install iperf3)", file=sys.stderr)
         return []
     results = []
-    for _ in range(rounds):
+    for i in range(rounds):
+        print(f"iperf3 round {i + 1}/{rounds} ({seconds}s)", file=sys.stderr, flush=True)
         server = subprocess.Popen(["iperf3", "-s", "-1", "-B", "127.0.0.1", "-p", "5299"],
                                   stdout=subprocess.DEVNULL)
         try:
             time.sleep(0.5)
             out = subprocess.run(["iperf3", "-c", "127.0.0.1", "-p", "5299", "-t", str(seconds), "-J"],
-                                 capture_output=True, text=True, check=True).stdout
+                                 capture_output=True, text=True, check=True, timeout=seconds + 30).stdout
             results.append(json.loads(out)["end"]["sum_received"]["bits_per_second"] / 1e9)
             server.wait(timeout=10)
         finally:
