@@ -149,8 +149,8 @@ Then `reset`. If both checks pass, you're ready. If either fails, go to section 
 | 1:15–1:30 | "Same IP, a process that never touched the secret, goes straight through, so this isn't an IP firewall." | `clean` | H-ATK: `TCP got 2 bytes` |
 | 1:30–2:00 | "Try to get it out yourself." | let them pick: `b64`, `v6`, `port4444`, `viacurl` | all blocked |
 
-**Never offer:** pipes (`cat .env | curl …`), `--mode udp`, `--mode preconnect`. These are known gaps.
-If asked, answer honestly: "Children are covered. Sibling pipelines and UDP are our next step."
+**Never offer:** pipes (`cat .env | curl …`). They are a known gap.
+If asked, answer honestly: "Children are covered. Sibling pipelines are our next step."
 
 Judge Q&A answers: `docs/presentation/judge-qa.md`.
 

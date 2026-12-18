@@ -2,13 +2,13 @@
 
 Hand this file (plus `AGENTS.md` and `ARCHITECTURE.md`) to any agent or developer who is new to the project. It is the one place that says where things stand. Keep it current: update it in the same commit as the change that makes it wrong.
 
-Last reviewed: 2026-12-06 (repo cleanup). Facts below come from the repo, its git history and the original design docs (now only in git history, see section 2). Anything not recorded there is marked **unrecorded**; do not assume it.
+Last reviewed: 2026-12-19 (hook C verified in the VM). Facts below come from the repo, its git history and the original design docs (now only in git history, see section 2). Anything not recorded there is marked **unrecorded**; do not assume it.
 
 ## 1. What this is
 
 SyscallGuard is a Linux kernel-level data-exfiltration guard. eBPF LSM hooks tag any process that opens a protected file (e.g. `.env`). A tagged process, and every child it forks, may only connect or send to allowlisted CIDRs; anything else is refused with `EPERM` inside the kernel. A live Electron dashboard shows tags, allows and blocks.
 
-It was built for INNOTECH26 (KIET tech fest), Category 08: CyberShield, by a five-person team. The motivating threat is prompt injection: a poisoned README makes an AI coding agent read `.env` and POST it to an attacker.
+It was built for INNOTECH26 (KIET tech fest), Category 08: CyberShield, by a five-person team. The fest work is now parked and it is treated as an ongoing project. The motivating threat is prompt injection: a poisoned README makes an AI coding agent read `.env` and POST it to an attacker.
 
 Rule: *a process that read a protected file may only connect to destinations on the allowlist; everything else is blocked in the kernel.* Deliberately not "no network at all".
 
@@ -28,21 +28,23 @@ Full rules, commands and known gaps: [AGENTS.md](AGENTS.md). Interfaces and desi
 | 23 Oct | Demo-day runsheet written. Last commit before this cleanup. |
 | 22-24 Oct | Department round. **Outcome unrecorded in the repo.** |
 | 6 Dec | Repo cleanup: per-person docs, the PRD, the design brief and the shared change log removed (recoverable from git); stale merged branches deleted; this file written. No code behaviour changed. |
+| 18 Dec | Branch `feat/hook-c-and-10x` created: hook C, `demo/up.sh`, supply-chain scenario, real-agent kit, `sendtolie` mode, `learn_allowlist.py`, `docs/ROADMAP_10X.md`. |
+| 19 Dec | Hook C verified in the VM (kernel 7.2.10-200.fc44): three LSM programs attached; audit mode gave `WOULD_BLOCK hook=sendmsg`; enforce mode blocked `udp`, `preconnect`, `sendtolie`, `direct` and `supply` with nothing reaching the attacker; the untagged control connected; `attack_matrix.py` all PASS, zero XFAIL. |
 
 The original per-person files (milestones, work logs, prompts), `docs/PRD.md`, `docs/PROJECT_BRIEF.md` (the full original design brief) and `docs/shared.md` (the cross-track change log) are recoverable from git: `git show b57f8bc:<path>`, for example `git show b57f8bc:guard/docs/azaan.md`.
 
 ## 3. Current state
 
-Verified 7 Dec: `python3 -m unittest tests/test_policy.py tests/test_events.py tests/test_bridge.py` runs 48 tests, all pass. Nothing privileged was run in this cleanup; VM-side status below is from the recorded work logs.
+Unprivileged tests, 19 Dec: `python3 -m unittest tests/test_policy.py tests/test_events.py tests/test_bridge.py` runs 48 tests, all pass. VM-side status below is from the recorded runs.
 
 | Component | Path | State |
 |---|---|---|
-| Kernel hooks | `guard/bpf/` | Hooks **A** (file_open tag), **B** (socket_connect + `check_dest`), **D** (fork inherit), **E** (exit untag) implemented and VM-verified. **Hook C (`socket_sendmsg`) does not exist.** `main` and `solo` have identical BPF code. |
-| Guard loader | `guard/guard.py`, `policy.py`, `events.py` | Implemented per Contracts 2-3. The `solo` copy was verified in the VM (READY, TAG, UNTAG, exit codes 0/2, hooks detach on exit). The `main` copy was reported as run end-to-end in the VM on 22 Oct, without a detailed record. Two independent implementations exist. |
+| Kernel hooks | `guard/bpf/` | Hooks **A** (file_open tag), **B** (socket_connect + `check_dest`), **C** (socket_sendmsg), **D** (fork inherit), **E** (exit untag) implemented and VM-verified. `solo` has no hook C. |
+| Guard loader | `guard/guard.py`, `policy.py`, `events.py` | Implemented per Contracts 2-3. The `solo` copy was verified in the VM (READY, TAG, UNTAG, exit codes 0/2, hooks detach on exit). The `main` copy, including the probe check, was verified in the VM on 19 Dec. Two independent implementations exist. |
 | Bridge | `bridge/bridge.py` | Implemented per Contract 4 (SNAPSHOT, GUARD_STATE, `--fake`). Verified against the real guard in the VM on `solo`. `tests/test_bridge.py` (ported from `solo`, 9 tests) covers `main`'s bridge state, snapshot, `GUARD_STATE` and `--fake` story. |
 | Dashboard | `dashboard/` | Full Electron + React app. Verified against the mock bridge and the embedded demo feed (browser and desktop checks, recorded evidence in `dashboard/artifacts/`). Verification against the **real** bridge on `main` is unrecorded. |
-| Demo kit | `demo/` | `agent.py` (modes direct, curl, udp, b64, preconnect, ipv6), `internal_api.py`, `attacker.py`, `reset.sh`, fake `.env`. Baseline (no guard: everything succeeds) and guarded runs verified on `solo`. |
-| Attack matrix | `tests/attack_matrix.py` | Written, supports `--target`, untagged control, XFAIL for udp/preconnect. A passing run is **unrecorded**. |
+| Demo kit | `demo/` | `agent.py` (modes direct, curl, udp, b64, preconnect, ipv6, sendtolie), `internal_api.py`, `attacker.py`, `reset.sh`, `up.sh` (one-command bring-up), supply-chain scenario (`project/Makefile`, `project/tools/preflight.py`), `REAL_AGENT.md`, fake `.env`. Baseline and guarded runs verified. |
+| Attack matrix | `tests/attack_matrix.py` | Supports `--target` and an untagged control. Passing run recorded 19 Dec 2026: all PASS, zero XFAIL. |
 | Presentation | `docs/presentation/` | Runbook, demo-day runsheet, judge Q&A. Talk track was never written (empty stub removed). |
 
 ### Milestones
@@ -53,9 +55,9 @@ Verified 7 Dec: `python3 -m unittest tests/test_policy.py tests/test_events.py t
 | M1 Tagging | Guard prints `READY`; `cat .env` gives `TAG`; map shows the entry | **Passed** 19 Oct |
 | M2 Inheritance and cleanup | Child of a tagged process gets `TAG_INHERIT` (parent_tgid set); both `UNTAG` on exit | **Observed** in the curl run (`TAG_INHERIT` then `BLOCK`, then `UNTAG`); the exact acceptance one-liner is unrecorded |
 | M3 Connect enforcement | Enforce: tagged direct exfil gets `EPERM` + `BLOCK`, API POST `ALLOW`ed, untagged connect succeeds; audit gives `WOULD_BLOCK` | **Passed** 20 Oct (VM, real topology) |
-| M4 Sendmsg | `udp` and `preconnect` blocked with `BLOCK hook=sendmsg` | **Not done**: hook C missing |
+| M4 Sendmsg | `udp` and `preconnect` blocked with `BLOCK hook=sendmsg` | **Passed** 19 Dec |
 | M5 Live dashboard | `SNAPSHOT` on connect; `BLOCK` turns banner red within 1 s; restart recovers state | **Passed** on `solo`'s static dashboard (21 Oct); Electron + real bridge on `main` unrecorded |
-| M6 Attack matrix | `sudo python3 tests/attack_matrix.py --target 192.168.122.1:9999` passes all Blocked rows and controls | **Unrecorded** |
+| M6 Attack matrix | `sudo python3 tests/attack_matrix.py --target 192.168.122.1:9999` passes all Blocked rows and controls | **Passed** 19 Dec (all PASS, zero XFAIL) |
 | M7 Freeze | Snapshot, backup video, runbook, 3 cold runs | **Done** 21 Oct on `solo` |
 | S1 Stretch | `socket_create` denies `AF_PACKET`/`SOCK_RAW` for tagged processes | Not started (dashboard has mock-only payloads) |
 | S2 Stretch | `file_permission` hook: pipe/file taint propagation, so `cat .env \| curl ...` is blocked | Not started (dashboard has mock-only payloads) |
@@ -66,7 +68,7 @@ This is the most important thing to understand before merging or branching.
 
 - **`main`** is the integrated "team build": kernel + `guard.py`/`policy.py`/`events.py`/`bridge.py` written per person, the Electron dashboard, demo kit, runbook.
 - **`solo`** (22 commits not on `main`, 32 behind) is a fallback build made on 19-21 Oct, checked out as a git worktree at `~/projects/syscallguard-solo`. It carries its own versions of `guard.py`, `policy.py`, `events.py`, `bridge.py`, a plain static Vite dashboard (no Electron), policy test fixtures, a run sheet and notes. **The M7 freeze (snapshot, cold runs, backup video) was done on `solo`.**
-- `guard/bpf/` is byte-identical on both. The Python files differ substantially: same contracts, different code.
+- `guard/bpf/` was identical on both until 18 Dec; only `main`'s line has hook C. The Python files differ substantially: same contracts, different code.
 - The merged branches `fix/demo-ready`, `track/guard` and `track/kernel` were deleted locally and on `origin` on 6 Dec; `main` and `solo` are the only branches.
 
 **Brought over to `main` on 7 Dec (`main`'s own files left as they were):** `tests/test_bridge.py` (rewritten against `main`'s `Bridge` class), `docs/solo-notes.md`, `docs/presentation/solo-runsheet.md`, `demo/solo-policy.toml`. **Not brought over:** `solo`'s `guard.py`/`policy.py`/`events.py`/`bridge.py` and their tests (`tests/test_events.py`, `tests/test_policy.py`, `tests/fixtures/policy/`), which target the other implementation; and its static dashboard sources (`dashboard/src/banner.ts`, `banner.test.ts`, `env.d.ts`, `style.css`), which belong to a different build and would clash with `main`'s dashboard.
@@ -95,27 +97,21 @@ Condensed from the original change log (`git show b57f8bc:docs/shared.md`). Appe
 - 20 Oct: Contract 2 edge cases: missing `allow` is empty; missing `protect` rejected; non-string `allow` entries rejected (an int `5` would otherwise become `0.0.0.5/32`).
 - 20 Oct: Dashboard design change: Electron + React/Vite/TypeScript with a build step; built bundle is committed in `dashboard/renderer/` and also opens in a plain browser with `?bridge=ws://<vm-ip>:8765` (stage fallback).
 - 20-22 Oct: BPF load needs `-fms-extensions` in bcc cflags on kernel 7.x headers (anonymous tagged structs in `linux/fs.h`). Now in ARCHITECTURE.md.
-- 22 Oct: Hook B emits the `ALLOW` on connect, so M3 never needed hook C. `udp` and `preconnect` are not blocked until hook C and are off the judge list.
+- 22 Oct: Hook B emits the `ALLOW` on connect, so M3 never needed hook C.
 - The mock-only S1/S2 payloads in the dashboard and `dashboard/mock_bridge.py` (`raw socket`, `TAINT`, `lineage`) are proposals, not contracts. Their original documents were never committed.
+- 19 Dec: Hook C (`socket_sendmsg`) implemented and verified. It never emits `ALLOW`. It also covers TCP Fast Open, whose implicit connect never reaches hook B.
+- 19 Dec: On 7.2.10-200.fc44, `<net/sock.h>` needs six symbols bcc's bundled header lacks. They are stubbed above the include in `syscallguard.bpf.c`, guarded by `#ifndef BPF_F_CPU` (details: `docs/ROADMAP_10X.md` section 1a).
 
 ## 7. Roadmap and open questions
 
-Planned, in a sensible order. Nothing here is started; priorities are the owner's to change.
-
-1. **Hook C (`socket_sendmsg`), milestone M4.** Spec is the hook table in ARCHITECTURE.md. `bcc` auto-attaches it on load, but add its probe to `REQUIRED_PROBES` in `guard.py` (the fail-closed check ported from `solo` on 7 Dec; without the entry a missing hook C would not be noticed). Then remove the "NOT BLOCKED" caveats (README, AGENTS.md, runbook, judge list) and the XFAIL handling in `attack_matrix.py`.
-2. **Reconcile `main` and `solo`.** `main` stays the reference line. Optionally review `solo`'s `guard.py`/`policy.py`/`events.py` and its extra tests (e.g. `tests/fixtures/policy/`) for fixes worth porting, then retire `solo`.
-3. **Close the verification gaps:** run `tests/attack_matrix.py` in the VM and record the result; run the Electron dashboard against the real bridge on `main`; run `dashboard` `npm test` (not run in this cleanup).
-4. **Fix the inode-lapse gap:** protection silently ends if `.env` is replaced by rename. Re-resolve protected paths or watch for replacement.
-5. **S1:** `socket_create` denies `AF_PACKET`/`SOCK_RAW` for tagged processes.
-6. **S2:** `file_permission` hook that taints pipes/files written by tagged processes and tags their readers, closing the sibling-pipeline gap.
-7. **Housekeeping:** `dashboard/artifacts/` (6 MB of recorded screenshots, MP4 and JSON evidence) and the committed `dashboard/renderer/` build output are tracked on purpose today; decide whether to keep them. Write the talk track if the project is presented again.
+The roadmap is [docs/ROADMAP_10X.md](docs/ROADMAP_10X.md), section 2.
 
 Open questions:
 
 - Which implementation is canonical, `main` or `solo`? (section 4)
 - Should a valid CLI `--mode` override accept a policy file whose own `mode` value is invalid? Current behaviour: the file is validated first, so it is rejected. Changing it needs a `contract:` commit.
+- An IPv4-mapped entry in `allow` (e.g. `::ffff:10.0.0.0/104`) is never consulted, because the hooks convert mapped addresses to IPv4 before the lookup. It fails closed. Should `policy.py` reject or convert it? Either needs a `contract:` commit.
 - Is the VM's static IP really fixed? `solo-notes` say it was set static; `demo-day.md` says to check every boot.
-- Outcome of the department round, and whether the project continues beyond it: unrecorded.
 
 ## 8. How this documentation is organised
 
@@ -125,6 +121,7 @@ Open questions:
 | `AGENTS.md` | Rules, commands, safety, scope | rarely |
 | `ARCHITECTURE.md` | Contracts, hooks, design decisions | only via `contract:` commits |
 | `CONTEXT.md` | History, state, roadmap (this file) | every milestone or decision |
+| `docs/ROADMAP_10X.md` | Roadmap, hook C verification steps, new gaps | as priorities change |
 | `docs/TROUBLESHOOTING.md` | Failure symptoms and fixes | when you learn a new one |
 | `docs/solo-notes.md`, `docs/presentation/solo-runsheet.md` | Log and run sheet from the `solo` build (VM lessons, M7 record) | frozen |
 | `docs/presentation/` | Demo runbook, runsheet, judge Q&A | when the demo changes |

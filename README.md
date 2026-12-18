@@ -103,8 +103,10 @@ cd dashboard && npm install && npm start
 | Base64 / any encoding | Content is never inspected; the process is tagged |
 | Any port | Allowlist is by address |
 | IPv6 and IPv4-mapped IPv6 | Hooks B/C handle it; not tested on the demo VM (no v6 route); IPv4-mapped IPv6 is tested |
-| UDP `sendto()` | Hook C. **NOT BLOCKED until hook C lands** (hook C, `socket_sendmsg`, is not in the kernel yet) |
-| Socket connected *before* reading the secret, then `send()` | Hook C checks the connected peer. **NOT BLOCKED until hook C lands** (hook C, `socket_sendmsg`, is not in the kernel yet) |
+| UDP `sendto()` | Hook C |
+| Socket connected *before* reading the secret, then `send()` | Hook C checks the connected peer |
+| `sendto()` naming an allowed address on a TCP socket connected elsewhere | Hook C judges the real peer |
+| TCP Fast Open | Hook C |
 
 ## What it does not block (known gaps)
 
@@ -112,9 +114,10 @@ cd dashboard && npm install && npm start
 - Writing the secret to a file that another, untagged process sends later
 - Exfil to an allowlisted destination
 - DNS tunnelling through the allowed local resolver
-- `AF_UNIX` / local IPC relays
+- `AF_UNIX` / local IPC relays, including passing a connected socket to an untagged process
 - `ptrace` into untagged processes
 - Root attackers
+- io_uring sends are unverified
 - A process whose thread-group leader exits while worker threads keep running (tag removed early)
 
 ## Documentation

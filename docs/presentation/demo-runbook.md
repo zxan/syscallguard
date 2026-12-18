@@ -86,7 +86,7 @@ Judges may try, in V2:
 - `--mode direct`, `--mode curl`, `--mode b64`
 - another port: add `--port 4444` (blocked by address, whatever the port)
 
-**Never offer:** pipes (`cat .env | curl …`, a known gap), `--mode udp` or `--mode preconnect` (**not blocked** until hook C lands), native IPv6 (not set up on the VM).
+**Never offer:** pipes (`cat .env | curl …`, a known gap), native IPv6 (not set up on the VM).
 
 ## If something fails on stage
 

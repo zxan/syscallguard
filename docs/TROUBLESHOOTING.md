@@ -46,7 +46,7 @@ Symptom, then what to check. Kernel work and the guard run inside the VM; see [A
 | Agent "succeeds" against the attacker in enforce mode | Is the attacker on loopback (allowlisted)? It must be on the host at `192.168.122.1`. Is the guard in enforce? Is the protect path the VM's real `.env`? |
 | Agent hangs instead of `EPERM` | A kernel block is an instant `EPERM`. A hang means the guard did not block and the host firewall dropped the packet. Check the guard first, then open 9999 on the libvirt zone. A timeout never counts as blocked. |
 | Matrix row passes on "connection refused" | Bug in the matrix: check `errno == EPERM` only. Curl exit 7 also means refused; the guard's `BLOCK` event is the proof. |
-| `udp` / `preconnect` get through | Expected until hook C exists. |
+| `udp` / `preconnect` get through | Not expected. Check the guard is in enforce mode and `sudo bpftool prog list` shows `socket_sendmsg`. |
 | Attacker shows bytes during the demo | Stop. Something is not tagged or the target is allowlisted. Switch to the backup video. |
 | Dashboard on host cannot connect | VM firewall port 8765; bridge started with `--host 0.0.0.0`; VM IP from `hostname -I`. |
 | After a VM reboot the virtiofs share is empty | Not mounted yet: `findmnt`, then `sudo mount -t virtiofs solo ~/syscallguard-solo`. |

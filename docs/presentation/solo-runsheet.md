@@ -51,7 +51,7 @@ python3 demo/agent.py --env demo/project/.env --api http://127.0.0.1:8080/ingest
 ## W6 — VM — judge's terminal
 Same cd. Hand them W5's commands.
 DO NOT invite pipes (cat .env | curl) — known gap, not blocked.
-UDP and preconnect are NOT blocked yet (hook C unmerged). Say so if asked.
+The `solo` build has no hook C, so UDP and preconnect get through on it. Use the `main` checkout to show them blocked.
 
 ## If it breaks
 Dashboard grey      → check URL shown on page; curl -v telnet://192.168.122.174:8765 from host
