@@ -101,6 +101,7 @@ Condensed from the original change log (`git show b57f8bc:docs/shared.md`). Appe
 - The mock-only S1/S2 payloads in the dashboard and `dashboard/mock_bridge.py` (`raw socket`, `TAINT`, `lineage`) are proposals, not contracts. Their original documents were never committed.
 - 19 Dec: Hook C (`socket_sendmsg`) implemented and verified. It never emits `ALLOW`. It also covers TCP Fast Open, whose implicit connect never reaches hook B.
 - 19 Dec: On 7.2.10-200.fc44, `<net/sock.h>` needs six symbols bcc's bundled header lacks. They are stubbed above the include in `syscallguard.bpf.c`, guarded by `#ifndef BPF_F_CPU` (details: `docs/ROADMAP_10X.md` section 1a).
+- 19 Dec: Hook C judges a connected stream socket by its peer, not by `msg_name`, because the kernel ignores a `sendto` address on an established TCP socket. Regression test: `agent.py --mode sendtolie`.
 
 ## 7. Roadmap and open questions
 

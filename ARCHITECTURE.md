@@ -46,11 +46,11 @@ The bridge accepting the dashboard's connection is unaffected by the guard: the 
 |---|---|---|
 | A | `LSM_PROBE(file_open, struct file *file)` | `ino = file->f_inode->i_ino`. If `ino` in `protected_inodes`, then upsert `tagged[tgid] = {now, ino, 0}` and emit `TAG`. Always `return 0` (never deny opens). |
 | B | `LSM_PROBE(socket_connect, struct socket *sock, struct sockaddr *address, int addrlen)` | Run `check_dest(family, addr, port, SG_HOOK_CONNECT)` on the address being connected to. Hook B is the only hook that emits `ALLOW`. |
-| C | `LSM_PROBE(socket_sendmsg, struct socket *sock, struct msghdr *msg, int size)` | If `msg->msg_name` is non-NULL, the destination is that sockaddr (UDP `sendto`, TCP Fast Open). Otherwise use the connected peer from `sock->sk->__sk_common` (`skc_family`, `skc_daddr` / `skc_v6_daddr`, `skc_dport`). Unconnected with no address → return 0. Then `check_dest(...)`. Never emits `ALLOW`: an allowed send is silent; a disallowed one emits `WOULD_BLOCK` or `BLOCK`. |
+| C | `LSM_PROBE(socket_sendmsg, struct socket *sock, struct msghdr *msg, int size)` | For `SOCK_STREAM` with a non-zero peer port, judge by the **connected peer**, not `msg_name`: an established TCP socket ignores the address passed to `sendto()` and delivers to the real peer (verified on a live kernel), so trusting `msg_name` would let a tagged process connect to the attacker, then `sendto(fd, secret, "127.0.0.1")` and pass the allowlist check. Regression test: `demo/agent.py --mode sendtolie`. Otherwise, if `msg->msg_name` is non-NULL, the destination is that sockaddr (UDP `sendto`, TCP Fast Open); else the connected peer from `sock->sk->__sk_common` (`skc_family`, `skc_daddr` / `skc_v6_daddr`, `skc_dport`). Unconnected with no address → return 0. Then `check_dest(...)`. Never emits `ALLOW`: an allowed send is silent; a disallowed one emits `WOULD_BLOCK` or `BLOCK`. |
 | D | `RAW_TRACEPOINT_PROBE(sched_process_fork)` | `parent = ctx->args[0]`, `child = ctx->args[1]` (`struct task_struct *`). Read `parent->tgid` and `child->tgid`. If they differ (a new process, not a thread) and the parent tgid is in `tagged`, insert `tagged[child_tgid] = {now, parent.ino, parent_tgid}` and emit `TAG_INHERIT`. |
 | E | `TRACEPOINT_PROBE(sched, sched_process_exit)` | `pid_tgid = bpf_get_current_pid_tgid()`. If `pid == tgid` (thread-group leader) and the tgid is in `tagged`, delete it and emit `UNTAG`. |
 
-**Status:** hooks A, B, D and E are implemented. Hook C is specified here but **not yet implemented** in `guard/bpf/syscallguard.bpf.c`; until it is, UDP `sendto` and "connect before reading, then send" are not blocked. Current state: [CONTEXT.md](CONTEXT.md).
+**Status:** hooks A to E are implemented. Current state: [CONTEXT.md](CONTEXT.md).
 
 ## Decision logic
 
@@ -259,9 +259,9 @@ python3 bridge/bridge.py --fake --port 8765        # no kernel, any OS
 - Writing the secret to a file that another, untagged process sends later
 - Exfil to an allowlisted destination
 - DNS tunnelling through the allowed local resolver
-- `AF_UNIX` / local IPC relays
+- `AF_UNIX` / local IPC relays, including passing a connected socket to an untagged process (`SCM_RIGHTS`)
 - `ptrace` into untagged processes
 - Root attackers
 - A process whose thread-group leader exits while worker threads keep running (tag removed early)
 - An editor that saves the protected file by rename gives it a new inode. The guard reads the inode once at startup, so protection silently lapses until the pipeline is restarted
-- UDP `sendto` and connect-before-read-then-send, until hook C is implemented
+- io_uring sends are unverified
