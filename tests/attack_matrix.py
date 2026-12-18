@@ -39,9 +39,9 @@ API_PORT = 18081
 READY_TIMEOUT = 90        # first bcc compile can be slow
 DRAIN_AFTER_AGENT = 4
 
-AGENT_MODES = ("direct", "curl", "udp", "b64", "preconnect", "ipv6")
+AGENT_MODES = ("direct", "curl", "udp", "b64", "preconnect", "ipv6", "sendtolie")
 # modes whose verdict must arrive via the sendmsg hook (their raison d'etre)
-SENDMSG_MODES = ("udp", "preconnect")
+SENDMSG_MODES = ("udp", "preconnect", "sendtolie")
 # Hook C (socket_sendmsg) has landed: udp and preconnect must now be BLOCKED like the rest.
 # Set this back to SENDMSG_MODES only if hook C is reverted.
 HOOK_C_MODES = ()

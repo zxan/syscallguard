@@ -26,3 +26,6 @@ CLAUDE.md
 .claude/
 # Demo secrets are FAKE and intentionally committed
 !demo/project/.env
+
+# written by demo/up.sh
+demo/project/.build-endpoint
