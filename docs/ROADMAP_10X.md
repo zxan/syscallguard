@@ -1,6 +1,6 @@
 # SyscallGuard: from fest demo to a real tool
 
-Written 18 Dec 2026. Branch `feat/hook-c-and-10x`. Nothing here is verified in the VM yet: section 1 says how.
+Written 18 Dec 2026. Branch `feat/hook-c-and-10x`. **Verified in the VM on 19 Dec 2026** — hook C attached and all 8 steps in section 1 passed (`attack_matrix.py` ran clean, zero XFAIL). Two build-time fixes were needed to get there on kernel 7.2.10-200.fc44 (see section 1a) and are folded into this branch.
 
 ## 0. What this branch adds
 
@@ -32,7 +32,21 @@ sudo python3 tests/attack_matrix.py --target <ATTACKER_IP>:9999   # expect all P
 
 If the verifier rejects hook C, paste the **last 20 lines** of `/tmp/syscallguard/guard.err`. Likely suspects, in order: `<net/sock.h>` include clashing with bcc's headers; `skc_v6_daddr` missing (`CONFIG_IPV6`); the `short` read of `sock->type`. Don't stack other changes on top until this is green.
 
-Then flip the pitch: UDP and preconnect go back on the judge list, and the "what we block" table gains TCP Fast Open.
+**Pitch, updated:** UDP and preconnect are back on the judge list as blocked, and the "what we block" table gains TCP Fast Open and the sendto-lie case. All verified, not just claimed.
+
+### 1a. Build fixes needed on 7.2.10-200.fc44 (already in this branch)
+
+`<net/sock.h>` pulls in the kernel's `linux/bpf.h`, which on this kernel references symbols bcc's bundled header doesn't define yet (bcc lags new kernel releases). None of these are used by anything hook C calls — they're stubbed only so the file compiles:
+
+- `BPF_F_CPU`, `BPF_F_ALL_CPUS` — flag bits, stubbed as `#define`
+- `BPF_TRACE_FENTRY_MULTI`, `BPF_TRACE_FEXIT_MULTI`, `BPF_TRACE_FSESSION`, `BPF_TRACE_FSESSION_MULTI` — enum values, stubbed as `#define`
+- `struct bpf_task_work` — stubbed as an opaque struct (only `sizeof`/`__alignof` are taken of it, never dereferenced)
+
+All five are added just above `#include <net/sock.h>` in `guard/bpf/syscallguard.bpf.c`, guarded by `#ifndef BPF_F_CPU` so they vanish once bcc's header catches up.
+
+Also fixed: `demo/up.sh`'s `status` command grepped for `'lsm__'` to count loaded LSM programs, but `bpftool prog list` prints bare names (`file_open`, not `lsm__file_open`), so it always reported 0 even when all 3 were attached and working. The grep now matches `bpftool`'s actual output.
+
+If a future kernel bump reintroduces new undefined symbols from `<net/sock.h>`, the sturdier fix is to drop that include and read the handful of `sock_common` fields hook C needs via BTF/CO-RE instead, so bcc's header version stops mattering. Not needed yet — only do it if this stub list starts growing again.
 
 ## 2. The 10x leaps, ranked by impact ÷ effort
 

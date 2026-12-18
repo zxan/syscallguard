@@ -13,8 +13,8 @@ guard's OWN JSON events:
 The exfil target is --target (default 192.168.122.1:9999): the real
 attacker.py on the host, which must be running. Its window must show 0 bytes
 from the tagged cells in enforce mode. An untagged control connect per policy
-mode must SUCCEED (proves it's not a firewall). udp and preconnect need hook C
-(socket_sendmsg); until it lands they leak and are reported as XFAIL.
+mode must SUCCEED (proves it's not a firewall). udp and preconnect are judged via
+hook C (socket_sendmsg), verified in the VM 19 Dec 2026: all PASS, zero XFAIL.
 
 The matrix parent NEVER reads the secret itself, so it never gets tagged;
 every agent run is a fresh, cleanly-tagged process — no manual fresh
