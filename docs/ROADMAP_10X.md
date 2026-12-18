@@ -12,6 +12,7 @@ Written 18 Dec 2026. Branch `feat/hook-c-and-10x`. Nothing here is verified in t
 | `demo/up.sh` | One command: policy, API, guard \| bridge, wait for READY, stage commands. `--allow-host` resolves names into the allowlist so a real agent keeps its model API |
 | Supply-chain scenario (`demo/project/Makefile`, `tools/preflight.py`) | The s1ngularity shape: a poisoned build step steals `.env` when the agent runs `make test`. Verified to leak with no guard (the attacker got 191 bytes while `make` printed "3 passed") |
 | `demo/REAL_AGENT.md` | Claude Code (or any CLI agent) running the poisoned repo, audit vs enforce, recordable |
+| `scripts/learn_allowlist.py` + events log | Learning mode: audit a session, get a proposed allowlist to review |
 
 ## 1. Verify in the VM (do this before anything else)
 
@@ -54,8 +55,8 @@ Launcher: `systemd-run --user --scope --unit=sg-agent -- claude`, then pass `/sy
 ### 2.3 Single static binary with libbpf CO-RE (impact: big · effort: 2–3 days)
 bcc compiles C at every start and needs `kernel-devel` to match `uname -r`. That was your #1 operational pain (the 7.x `-fms-extensions` saga). With CO-RE you compile once, ship one binary, and need **no headers on the target**. This is the difference between "runs on our VM" and "anyone can `curl | install`". Keep the four contracts; only the loader changes.
 
-### 2.4 Learning mode: auto-generate the allowlist (impact: big · effort: half a day)
-Run in audit for a session, collect every `WOULD_BLOCK` destination, then print a proposed `allow = [...]` with reverse-DNS names for a human to approve. It turns policy-writing from guesswork into review. Fits entirely in userspace (`guard.py` + a small script).
+### 2.4 Learning mode: auto-generate the allowlist (impact: big · started on this branch)
+Done in userspace: `up.sh` now tees every event to `/tmp/syscallguard/events.jsonl`, and `python3 scripts/learn_allowlist.py /tmp/syscallguard/events.jsonl` prints a proposed `allow` list with reverse DNS, ports and which program tried. It **proposes, never applies**: an audit session that includes an attack would "learn" the attacker too. Next: a `--merge` that diffs against `policy.toml`, and grouping IPs into the provider ranges they belong to.
 
 ### 2.5 Hostname allowlist that stays fresh (impact: medium · effort: 1 day)
 `up.sh --allow-host` resolves once. CDNs rotate IPs. Next step: re-resolve on a timer and update the LPM maps live (map writes need no reload). Later: learn IPs from DNS answers the agent receives (snoop UDP 53 responses in a socket filter) so the allowlist follows what the agent actually resolves.
