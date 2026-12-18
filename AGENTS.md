@@ -70,6 +70,15 @@ sudo python3 scripts/lsm_smoke_test.py
 sudo python3 guard/guard.py -p policy/policy.toml [--mode audit|enforce] [--debug] \
   | python3 bridge/bridge.py --host 0.0.0.0 --port 8765
 
+# Scoped to one agent: only processes in that cgroup are tagged, so your own
+# tools keep working. Terminal 1 opens a shell inside a fresh scope:
+systemd-run --user --scope --unit=sg-agent -- bash
+awk -F: '{print "/sys/fs/cgroup"$3}' /proc/self/cgroup    # its cgroup path
+# Terminal 2, with that path:
+sudo python3 guard/guard.py -p policy/policy.toml --agent-cgroup <path> --mode enforce \
+  | python3 bridge/bridge.py --host 0.0.0.0 --port 8765
+# Then run the agent in terminal 1's shell. UNVERIFIED in the VM, see CONTEXT.md.
+
 # Bridge without a kernel (any OS)
 python3 bridge/bridge.py --fake --port 8765
 

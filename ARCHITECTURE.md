@@ -44,7 +44,7 @@ The bridge accepting the dashboard's connection is unaffected by the guard: the 
 
 | ID | Attach point (bcc macro) | Logic |
 |---|---|---|
-| A | `LSM_PROBE(file_open, struct file *file)` | `ino = file->f_inode->i_ino`. If `ino` in `protected_inodes`, then upsert `tagged[tgid] = {now, ino, 0}` and emit `TAG`. Always `return 0` (never deny opens). |
+| A | `LSM_PROBE(file_open, struct file *file)` | `ino = file->f_inode->i_ino`. If `ino` in `protected_inodes`, then upsert `tagged[tgid] = {now, ino, 0}` and emit `TAG`. In scoped mode (`config.scoped`), skip tagging when `agent_cg.check_current_task(0)` is exactly 0, i.e. the process is outside the agent's cgroup; a negative (error) return still tags, so a failed check never narrows enforcement. Always `return 0` (never deny opens). |
 | B | `LSM_PROBE(socket_connect, struct socket *sock, struct sockaddr *address, int addrlen)` | Run `check_dest(family, addr, port, SG_HOOK_CONNECT)` on the address being connected to. Hook B is the only hook that emits `ALLOW`. |
 | C | `LSM_PROBE(socket_sendmsg, struct socket *sock, struct msghdr *msg, int size)` | For `SOCK_STREAM` with a non-zero peer port, judge by the **connected peer**, not `msg_name`: an established TCP socket ignores the address passed to `sendto()` and delivers to the real peer (verified on a live kernel), so trusting `msg_name` would let a tagged process connect to the attacker, then `sendto(fd, secret, "127.0.0.1")` and pass the allowlist check. Regression test: `demo/agent.py --mode sendtolie`. Otherwise, if `msg->msg_name` is non-NULL, the destination is that sockaddr (UDP `sendto`, and TCP Fast Open, which is expected to land here but is untested); else the connected peer from `sock->sk->__sk_common` (`skc_family`, `skc_daddr` / `skc_v6_daddr`, `skc_dport`). Unconnected with no address → return 0. Then `check_dest(...)`. Never emits `ALLOW`: an allowed send is silent; a disallowed one emits `WOULD_BLOCK` or `BLOCK`. |
 | D | `RAW_TRACEPOINT_PROBE(sched_process_fork)` | `parent = ctx->args[0]`, `child = ctx->args[1]` (`struct task_struct *`). Read `parent->tgid` and `child->tgid`. If they differ (a new process, not a thread) and the parent tgid is in `tagged`, insert `tagged[child_tgid] = {now, parent.ino, parent_tgid}` and emit `TAG_INHERIT`. |
@@ -128,7 +128,8 @@ struct sg_event {
     char comm[16];
 };
 
-struct sg_config { u32 mode; };
+/* scoped: 1 means only processes inside the agent_cg cgroup may be tagged. */
+struct sg_config { u32 mode; u32 scoped; };
 
 struct sg_lpm_v4 { u32 prefixlen; u8 addr[4]; };
 struct sg_lpm_v6 { u32 prefixlen; u8 addr[16]; };
@@ -146,6 +147,7 @@ Maps (declared in `syscallguard.bpf.c`; the names are part of the contract becau
 | `allow_v6` | `BPF_LPM_TRIE(allow_v6, struct sg_lpm_v6, u8, 1024)` | guard.py |
 | `config` | `BPF_ARRAY(config, struct sg_config, 1)` | guard.py |
 | `events` | `BPF_RINGBUF_OUTPUT(events, 64)` (64 pages) | all hooks |
+| `agent_cg` | `BPF_CGROUP_ARRAY(agent_cg, 1)` | guard.py, only with `--agent-cgroup`; slot 0 is the agent's cgroup |
 
 ## Contract 2: Policy file (`policy/policy.example.toml`)
 
@@ -254,6 +256,8 @@ python3 bridge/bridge.py --fake --port 8765        # no kernel, any OS
 | Inode matching, not path strings | String compare in eBPF is costly and paths have aliases. Accepted risk: inode collisions across filesystems |
 | LPM tries for the allowlist | CIDR ranges in one lookup |
 | Audit mode is the default | A bad policy can't cut off the machine during development |
+| Scoping by cgroup, not by comm or uid | A process name is trivially spoofed and a uid covers the developer too. The agent's own `systemd-run --user --scope` cgroup covers it and every child it forks, which is exactly the tree fork inheritance already follows |
+| Scoped mode is opt-in (`--agent-cgroup`) | Without the flag the guard behaves as before, so the narrower mode can never be entered by accident |
 | Guard and bridge are separate processes | Only the guard needs root; the bridge and dashboard can be built and tested anywhere with `--fake` |
 | Electron renderer built with React + Vite into a single classic-script bundle (originally plain HTML/JS) | The built page still opens in a normal browser with `?bridge=`, which is the stage fallback if Electron breaks |
 

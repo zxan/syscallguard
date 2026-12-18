@@ -31,6 +31,8 @@ BPF_LPM_TRIE(allow_v4, struct sg_lpm_v4, u8, 1024);
 BPF_LPM_TRIE(allow_v6, struct sg_lpm_v6, u8, 1024);
 BPF_ARRAY(config, struct sg_config, 1);
 BPF_RINGBUF_OUTPUT(events, 64);
+/* Scoped mode only: slot 0 holds the agent's cgroup, set by guard.py --agent-cgroup. */
+BPF_CGROUP_ARRAY(agent_cg, 1);
 
 /* Emit an event. Reserved in the ring buffer, not built on the 512-byte stack. Buffer full:
  * the event is lost, never the tag change or verdict the caller made. `daddr` is NULL or 16
@@ -112,6 +114,14 @@ LSM_PROBE(file_open, struct file *file)
 {
     u64 ino = file->f_inode->i_ino;
     if (!protected_inodes.lookup(&ino))
+        return 0;   /* cheapest filter first: almost every open stops here */
+
+    /* Scoped mode: only the agent's own cgroup gets tagged, so a developer's tools keep
+     * working. check_current_task is 1 inside, 0 outside, negative on error; anything but a
+     * clean 0 tags, because a failed check must never be what narrows enforcement. */
+    int zero = 0;
+    struct sg_config *cfg = config.lookup(&zero);
+    if (cfg && cfg->scoped && agent_cg.check_current_task(0) == 0)
         return 0;
 
     u32 tgid = bpf_get_current_pid_tgid() >> 32;

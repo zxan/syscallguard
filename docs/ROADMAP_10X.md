@@ -55,7 +55,28 @@ The problem slide currently argues from IBM averages. Replace the argument with 
 
 **Honest caveat it surfaces:** s1ngularity exfiltrated *to GitHub*, a destination a coding agent legitimately needs. Process tagging stops it only if GitHub is **not** on the allowlist for tagged processes. Rule of thumb to state: allowlist the agent's *model API* and internal services; never the general-purpose code hosts.
 
-### 2.2 Agent-scoped mode: `up.sh` → `syscallguard run -- claude` (impact: huge · effort: ~1 day)
+### 2.2 Agent-scoped mode (impact: huge · **written 19 Dec, unverified in the VM**)
+
+Implemented as `guard.py --agent-cgroup DIR` plus `config.scoped` and the `agent_cg` cgroup array
+(Contract 1). Hook A skips tagging for anything outside that cgroup. Compiles on the host and bcc
+rewrites `check_current_task`, but no privileged load has happened, so the verifier may still reject
+`bpf_current_task_under_cgroup` in an LSM program. **Verify before trusting it:**
+
+```bash
+systemd-run --user --scope --unit=sg-agent -- bash          # terminal 1
+awk -F: '{print "/sys/fs/cgroup"$3}' /proc/self/cgroup       # its path
+sudo python3 guard/guard.py -p policy/policy.toml --agent-cgroup <path> --mode enforce   # terminal 2
+cat demo/project/.env                                        # terminal 3, outside: expect NO tag
+cat demo/project/.env                                        # terminal 1, inside: expect TAG
+python3 demo/agent.py --mode direct --attacker <IP> ...       # terminal 1: expect BLOCK
+sudo python3 tests/attack_matrix.py --target <IP>:9999        # unscoped, must still pass
+```
+
+If the load fails with a verifier message naming helper 37, fall back to `bpf_get_current_cgroup_id()`
+compared against a value in `config`: one exact cgroup instead of a subtree, which still covers a
+systemd scope because the agent's children stay in it.
+
+The original plan follows.
 Today **every** process that reads `.env` is restricted, including the developer's own `npm run dev`. That's the adoption killer. Scope enforcement to the agent's process tree via a cgroup:
 
 ```c

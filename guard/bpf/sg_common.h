@@ -46,7 +46,8 @@ struct sg_event {
     char comm[16];
 };
 
-struct sg_config { u32 mode; };
+/* scoped: 1 means only processes inside the agent_cg cgroup may be tagged. */
+struct sg_config { u32 mode; u32 scoped; };
 
 struct sg_lpm_v4 { u32 prefixlen; u8 addr[4]; };
 struct sg_lpm_v6 { u32 prefixlen; u8 addr[16]; };

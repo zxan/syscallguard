@@ -40,7 +40,7 @@ Unprivileged tests, 19 Dec: `python3 -m unittest tests/test_policy.py tests/test
 
 | Component | Path | State |
 |---|---|---|
-| Kernel hooks | `guard/bpf/` | Hooks **A** (file_open tag), **B** (socket_connect + `check_dest`), **C** (socket_sendmsg), **D** (fork inherit), **E** (exit untag) implemented and VM-verified. `solo` has no hook C. |
+| Kernel hooks | `guard/bpf/` | Hooks **A** (file_open tag), **B** (socket_connect + `check_dest`), **C** (socket_sendmsg), **D** (fork inherit), **E** (exit untag) implemented and VM-verified. Scoped mode (`agent_cg`, hook A) is written but **not yet loaded in the VM**. |
 | Guard loader | `guard/guard.py`, `policy.py`, `events.py` | Implemented per Contracts 2-3. The `solo` copy was verified in the VM (READY, TAG, UNTAG, exit codes 0/2, hooks detach on exit). The `main` copy, including the probe check, was verified in the VM on 19 Dec. Two independent implementations exist. |
 | Bridge | `bridge/bridge.py` | Implemented per Contract 4 (SNAPSHOT, GUARD_STATE, `--fake`). Verified against the real guard in the VM on `solo`. `tests/test_bridge.py` (ported from `solo`, 9 tests) covers `main`'s bridge state, snapshot, `GUARD_STATE` and `--fake` story. |
 | Dashboard | `dashboard/` | Full Electron + React app. Verified against the mock bridge and the embedded demo feed (browser and desktop checks, recorded evidence in `dashboard/artifacts/`). Verification against the **real** bridge on `main` is unrecorded. |
@@ -100,6 +100,7 @@ Condensed from the original change log (`git show b57f8bc:docs/shared.md`). Appe
 - 19 Dec: Hook C (`socket_sendmsg`) implemented and verified. It never emits `ALLOW`. TCP Fast Open is expected to be covered but is untested: `MSG_FASTOPEN` skips `security_socket_connect`, yet still reaches `security_socket_sendmsg`, where an unconnected stream socket is judged by `msg_name`. That is reasoning, not a run.
 - 19 Dec: On 7.2.10-200.fc44, `<net/sock.h>` needs six symbols bcc's bundled header lacks. They are stubbed above the include in `syscallguard.bpf.c`, guarded by `#ifndef BPF_F_CPU` (details: `docs/ROADMAP_10X.md` section 1a).
 - 19 Dec: Hook C judges a connected stream socket by its peer, not by `msg_name`, because the kernel ignores a `sendto` address on an established TCP socket. Regression test: `agent.py --mode sendtolie`.
+- 19 Dec: Contract 1 gains `sg_config.scoped` and a sixth map, `agent_cg` (`BPF_CGROUP_ARRAY`, one slot). With `guard.py --agent-cgroup DIR`, hook A tags only processes inside that cgroup; without the flag nothing changes. `sg_event` is untouched, so the decoder, bridge and dashboard are unaffected. **Not yet loaded in the VM**: whether an LSM program may call `bpf_current_task_under_cgroup` on 7.2 is unproven.
 - 19 Dec: Contract 2 pins two cases down. An invalid `mode` in the policy file is rejected even when a valid `--mode` overrides it (a security loader fails loudly rather than guessing); this was already the behaviour and is now the decision. An IPv4-mapped IPv6 range in `allow` is rejected, because `check_dest` folds mapped destinations into IPv4 before the lookup and such an entry would never be matched.
 
 ## 7. Roadmap and open questions
@@ -109,6 +110,8 @@ The roadmap is [docs/ROADMAP_10X.md](docs/ROADMAP_10X.md), section 2.
 Open questions:
 
 - A broad IPv6 `allow` range such as `::/0` still will not match a mapped destination, for the same reason mapped entries are now rejected. Narrow entries are rejected with a clear error; this broad case is not. Worth closing?
+- Does kernel 7.2 allow `bpf_current_task_under_cgroup` in a BPF LSM program? It compiles and bcc rewrites it, but only a privileged load proves the verifier accepts it. If it does not, scoped mode needs `bpf_get_current_cgroup_id()` compared against a value in `config` instead, which matches one cgroup exactly rather than a subtree.
+- Should `READY` carry the scope, so the dashboard can say "scoped to the agent" instead of a blanket "Protected"? That is a Contract 3 change and would ripple to the bridge and dashboard.
 - Hook C has no mode that sends to a mapped address via `msg_name`, so only hook B's mapped handling is covered by a test (`agent.py --mode ipv6`, verified 19 Dec).
 - Is the VM's static IP really fixed? `solo-notes` say it was set static; `demo-day.md` says to check every boot.
 

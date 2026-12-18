@@ -2,7 +2,7 @@
 # guard.py: SyscallGuard loader and main loop. Runs as root, inside the VM only.
 # Contracts: ARCHITECTURE.md Contract 1 (maps), Contract 2 (policy), Contract 3 (CLI + JSON schema).
 #
-#   sudo python3 guard/guard.py -p POLICY [--mode audit|enforce] [--debug]
+#   sudo python3 guard/guard.py -p POLICY [--mode audit|enforce] [--agent-cgroup DIR] [--debug]
 #
 # stdout: one JSON object per line, flushed. Every log line goes to stderr.
 # Exit codes: 0 clean shutdown on SIGINT/SIGTERM, 2 bad policy, 3 BPF load failure.
@@ -65,7 +65,7 @@ def guard_event(type_, mode, **extra):
             "daddr": None, "dport": None, "mode": mode, **extra}
 
 
-def load_bpf(pol):
+def load_bpf(pol, agent_cgroup=None):
     """Compile and load the kernel program (hooks auto-attach), then fill its maps."""
     from bcc import BPF   # here, so a missing bcc is a load failure like any other: ERROR + exit 3
     b = BPF(src_file=os.path.join(BPF_DIR, "syscallguard.bpf.c"),
@@ -85,13 +85,17 @@ def load_bpf(pol):
             k.prefixlen = net.prefixlen
             k.addr = type(k.addr)(*net.network_address.packed)   # network byte order
             t[k] = t.Leaf(1)
+    if agent_cgroup:
+        # bcc opens the path and stores the fd. Must be in place before `scoped` is set,
+        # or an open in the window would take the error path and tag anyway.
+        b["agent_cg"][0] = agent_cgroup
     cfg = b["config"]
-    cfg[cfg.Key(0)] = cfg.Leaf(SG_MODE[pol.mode])
+    cfg[cfg.Key(0)] = cfg.Leaf(SG_MODE[pol.mode], 1 if agent_cgroup else 0)
     prot = b["protected_inodes"]
     for i, ino in enumerate(pol.inodes):   # value = index into pol.protect
         prot[prot.Key(ino)] = prot.Leaf(i)
-    log.debug("maps filled: %d allow_v4, %d allow_v6, mode=%s, %d protected",
-              len(pol.allow_v4), len(pol.allow_v6), pol.mode, len(pol.inodes))
+    log.debug("maps filled: %d allow_v4, %d allow_v6, mode=%s, %d protected, scoped=%s",
+              len(pol.allow_v4), len(pol.allow_v6), pol.mode, len(pol.inodes), bool(agent_cgroup))
     return b
 
 
@@ -99,6 +103,10 @@ def main():
     ap = argparse.ArgumentParser(description="SyscallGuard: load the kernel hooks, print JSON events.")
     ap.add_argument("-p", "--policy", required=True, help="policy TOML file")
     ap.add_argument("--mode", choices=policy.MODES, help="override the policy's mode")
+    ap.add_argument("--agent-cgroup", metavar="DIR",
+                    help="restrict tagging to processes in this cgroup v2 directory "
+                         "(e.g. the cgroup of a systemd-run --user --scope agent). "
+                         "Without it, every process that reads a protected file is tagged.")
     ap.add_argument("--debug", action="store_true", help="verbose logging on stderr")
     args = ap.parse_args()
     logging.basicConfig(stream=sys.stderr, level=logging.DEBUG if args.debug else logging.INFO,
@@ -111,6 +119,14 @@ def main():
         return 2
     for ino, path in pol.inode_paths.items():
         log.info("protecting ino=%d %s", ino, path)
+    if args.agent_cgroup:
+        # Fail before loading: a missing cgroup must not leave the guard tagging nothing.
+        if not os.path.isdir(args.agent_cgroup):
+            log.error("--agent-cgroup is not a directory: %s", args.agent_cgroup)
+            return 2
+        log.info("scoped: only processes under %s can be tagged", args.agent_cgroup)
+    else:
+        log.info("unscoped: any process that reads a protected file is tagged")
 
     # Before the (slow) BPF compile, so Ctrl-C during load still shuts down cleanly.
     stop = []
@@ -120,7 +136,7 @@ def main():
     if os.geteuid() != 0:
         log.warning("not root: loading BPF will fail")
     try:
-        b = load_bpf(pol)
+        b = load_bpf(pol, args.agent_cgroup)
     except Exception as e:
         emit(guard_event("ERROR", pol.mode, message=f"BPF load failed: {e}"))
         log.error("BPF load failed: %s", e)
