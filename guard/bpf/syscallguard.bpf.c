@@ -205,7 +205,6 @@ LSM_PROBE(socket_connect, struct socket *sock, struct sockaddr *address, int add
  * Closes the two holes hook B leaves:
  *   - UDP sendto/sendmsg, which never calls connect();
  *   - a socket connected BEFORE the process read the secret ("preconnect").
- * Also covers TCP Fast Open, whose implicit connect never reaches hook B.
  * Never emits ALLOW: it fires on every packet-sized write and would flood the log. */
 LSM_PROBE(socket_sendmsg, struct socket *sock, struct msghdr *msg, int size)
 {

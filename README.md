@@ -106,7 +106,7 @@ cd dashboard && npm install && npm start
 | UDP `sendto()` | Hook C |
 | Socket connected *before* reading the secret, then `send()` | Hook C checks the connected peer |
 | `sendto()` naming an allowed address on a TCP socket connected elsewhere | Hook C judges the real peer |
-| TCP Fast Open | Hook C |
+| TCP Fast Open | Hook C, expected but **untested** |
 
 ## What it does not block (known gaps)
 

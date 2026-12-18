@@ -75,7 +75,7 @@ Check: both indicators green (bridge reachable, guard feeding), mode `enforce`, 
 ```bash
 bash demo/reset.sh
 ```
-It kills leftover agent/curl processes, restarts the internal API and confirms the hooks are loaded. It leaves the pipeline, attacker and dashboard alone. If it prints `lsm__file_open is not loaded`, restart the V1 pipeline (Ctrl-C, then the same command). If it prints `hook check skipped (sudo would prompt)`, run `sudo -v` once and repeat.
+It kills leftover agent/curl processes, restarts the internal API and confirms the hooks are loaded. It leaves the pipeline, attacker and dashboard alone. If it prints `the file_open LSM program is not loaded`, restart the V1 pipeline (Ctrl-C, then the same command). If it prints `hook check skipped (sudo would prompt)`, run `sudo -v` once and repeat.
 
 For a cold start: shut down the VM, revert the snapshot, and redo Setup.
 

@@ -25,10 +25,10 @@ echo "  internal_api.py restarted (pid $!, log /tmp/internal_api.log)"
 # 3. The guard's hooks should still be attached. sudo -n never prompts for a password.
 if ! sudo -n true 2>/dev/null; then
     echo "  hook check skipped (sudo would prompt)"
-elif sudo -n bpftool prog list 2>/dev/null | grep -q lsm__file_open; then
-    echo "  guard hooks attached (lsm__file_open loaded)"
+elif sudo -n bpftool prog list 2>/dev/null | grep -qE 'lsm  name file_open'; then
+    echo "  guard hooks attached (file_open loaded)"
 else
-    echo "  WARNING: lsm__file_open is not loaded: the guard is NOT running."
+    echo "  WARNING: the file_open LSM program is not loaded: the guard is NOT running."
     echo "           Restart the whole guard | bridge pipeline before the next judge."
 fi
 
