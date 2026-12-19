@@ -7,7 +7,9 @@
 #   bash demo/up.sh stop
 #
 # start: writes policy/policy.toml (protects demo/project/.env; allows loopback plus every
-# --allow-host, resolved to IPv4 /32s right now), starts internal_api, starts guard | bridge,
+# --allow-host, resolved to A records as /32s and real AAAA records as /128s; an A-only name
+# gives ::ffff: answers from ahostsv6, which policy.py rejects, so those are dropped),
+# starts internal_api, starts guard | bridge,
 # waits for READY, and writes /tmp/syscallguard/aliases.sh (the stage commands).
 # --allow-host api.anthropic.com is what lets a REAL agent keep talking to its model even
 # after it reads .env. Re-run start if DNS for those hosts changes.
@@ -132,6 +134,25 @@ start() {
   if [ -n "$CGROUP" ]; then
     echo "up.sh: scoping to $CGROUP (inode $(stat -c %i "$CGROUP"))"
   fi
+
+  # Resolve every --allow-host here, before anything is loaded. This used to live inside the
+  # policy heredoc, where an unresolvable name aborted the script with no message at all:
+  # pipefail promotes the failing getent to the pipeline's status, so set -e killed us at the
+  # assignment and the "could not resolve" check below it never ran.
+  ALLOW=("127.0.0.0/8" "::1/128")
+  for h in "${HOSTS[@]+"${HOSTS[@]}"}"; do
+    v4=$(getent ahostsv4 "$h" | awk '{print $1}' | sort -u) || v4=""
+    # ahostsv6 answers ::ffff:A.B.C.D for an A-only name, and policy.py rejects mapped
+    # addresses outright, so keep only real IPv6 here.
+    v6=$(getent ahostsv6 "$h" | awk '{print $1}' | grep -v '^::ffff:' | sort -u) || v6=""
+    if [ -z "$v4$v6" ]; then
+      echo "up.sh: --allow-host $h does not resolve; nothing was loaded" >&2; exit 2
+    fi
+    for ip in $v4; do ALLOW+=("$ip/32"); done
+    for ip in $v6; do ALLOW+=("$ip/128"); done
+    echo "up.sh: $h -> $(echo "$v4" "$v6" | tr '\n' ' ')"
+  done
+
   sudo -v
   stop
 
@@ -139,12 +160,9 @@ start() {
   {
     echo 'mode = "audit"'
     echo "protect = [\"$REPO/demo/project/.env\"]"
-    printf 'allow = ["127.0.0.0/8", "::1/128"'
-    for h in "${HOSTS[@]+"${HOSTS[@]}"}"; do
-      ips=$(getent ahostsv4 "$h" | awk '{print $1}' | sort -u)
-      [ -n "$ips" ] || { echo "up.sh: could not resolve $h" >&2; exit 1; }
-      for ip in $ips; do printf ', "%s/32"' "$ip"; done
-    done
+    printf 'allow = ['
+    sep=""
+    for c in "${ALLOW[@]}"; do printf '%s"%s"' "$sep" "$c"; sep=", "; done
     echo ']'
   } > "$POL"
   echo "$ATK:9999" > "$REPO/demo/project/.build-endpoint"
