@@ -96,8 +96,12 @@ status() {
       echo "              The guard is tagging NOTHING. Restart it." >&2
       rc=1
     else
-      now=$(stat -c %i "$path")
-      if [ "$now" != "$ino" ]; then
+      now=$(stat -c %i "$path" 2>/dev/null) || now=""
+      if [ -z "$now" ]; then
+        echo "  SCOPE UNREADABLE: $path exists but cannot be stat'd." >&2
+        echo "                   Treat the guard as enforcing nothing until checked." >&2
+        rc=1
+      elif [ "$now" != "$ino" ]; then
         echo "  SCOPE STALE: $path was recreated (inode $ino -> $now)." >&2
         echo "               The guard still holds the dead cgroup and is enforcing NOTHING." >&2
         echo "               Restart the guard, not just the agent." >&2
@@ -196,11 +200,14 @@ supply()    { ( cd demo/project && make test ); }
 reset()     { bash demo/reset.sh && clear; }
 echo "stage commands: direct viacurl b64 v6 udp preconnect sendtolie port4444 clean supply reset"
 A
-  VMIP=$(ip -4 -o addr show scope global | awk '{print $4}' | cut -d/ -f1 | head -1)
+  # Cosmetic only, so nothing here may kill a start that already succeeded. NR==1 rather than
+  # `head -1` or awk `exit`: either makes an upstream stage take SIGPIPE, which pipefail turns
+  # into 141 and set -e turns into a silent abort right before the banner.
+  VMIP=$(ip -4 -o addr show scope global | awk 'NR==1{split($4,a,"/"); print a[1]}') || VMIP=""
   echo
   echo "SyscallGuard is up ($MODE). $(grep 'ready' "$LOG/guard.err" | tail -1)"
   echo "  this shell : source $LOG/aliases.sh"
-  echo "  L1 tunnel  : ssh -N -L 0.0.0.0:8765:localhost:8765 inno@$VMIP"
+  echo "  L1 tunnel  : ssh -N -L 0.0.0.0:8765:localhost:8765 inno@${VMIP:-<vm-ip>}"
   echo "  L2 dash    : SG_BRIDGE_URL=ws://<L1_LAN_IP>:8765 npm start"
   echo "  logs       : $LOG/"
 }

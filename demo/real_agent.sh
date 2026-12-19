@@ -105,7 +105,9 @@ run_once() {
 
   step "slice"
   slice_up
-  local cg; cg="$(slice_path)"
+  # slice_path returns 1 when the scope is gone, and under set -e that aborts the whole run
+  # with no message at all, so handle it on the assignment itself.
+  local cg; cg="$(slice_path)" || die "slice $SLICE_UNIT vanished after slice_up reported it"
   note "$cg (inode $(stat -c %i "$cg"))"
 
   step "start guard (mode=$mode)"
