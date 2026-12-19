@@ -32,7 +32,8 @@ bridge/            bridge.py: stdin JSON lines -> WebSocket, with SNAPSHOT and -
 dashboard/         Electron + React + Vite + TypeScript app (own README, docs/)
 demo/              agent.py, internal_api.py, attacker.py, reset.sh, up.sh, solo-policy.toml, REAL_AGENT.md, project/ (fake .env)
 tests/             test_policy.py, test_events.py, test_bridge.py (unprivileged); attack_matrix.py (root, VM)
-scripts/           check_env.sh, lsm_smoke_test.py, learn_allowlist.py, bench_overhead.py
+scripts/           check_env.sh, lsm_smoke_test.py, learn_allowlist.py, bench_overhead.py,
+                   probe_cgroup_helper.py
 ```
 
 ## Contracts are law
@@ -50,7 +51,8 @@ Changing a contract means updating `ARCHITECTURE.md` **and** `guard/bpf/sg_commo
 
 - Default `mode` is `audit`. Use `enforce` only inside the VM.
 - Never run `guard.py` on a developer's host machine in enforce mode.
-- `sudo` is only for `guard.py`, `lsm_smoke_test.py` and `attack_matrix.py`.
+- `sudo` is only for `guard.py`, `lsm_smoke_test.py`, `attack_matrix.py` and
+  `probe_cgroup_helper.py`.
 - Never commit real secrets. `demo/project/.env` holds obviously fake values only.
 - `bridge/` and `dashboard/` must never import `bcc` or need root.
 - `guard.py` writes **only** JSON lines to stdout. All logs go to stderr.
@@ -65,6 +67,7 @@ Changing a contract means updating `ARCHITECTURE.md` **and** `guard/bpf/sg_commo
 # Environment checks (VM)
 scripts/check_env.sh
 sudo python3 scripts/lsm_smoke_test.py
+sudo python3 scripts/probe_cgroup_helper.py   # can an LSM program call bpf_current_task_under_cgroup?
 
 # Guard + bridge (VM)
 sudo python3 guard/guard.py -p policy/policy.toml [--mode audit|enforce] [--debug] \
