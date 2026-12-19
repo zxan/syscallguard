@@ -26,13 +26,14 @@ CONTEXT.md         history, current state, roadmap (hand this to a new agent)
 ARCHITECTURE.md    the four contracts, hooks, design decisions, known gaps
 docs/              ROADMAP_10X.md, TROUBLESHOOTING.md, solo-notes.md, presentation/ (runbook, demo-day, solo run sheet, judge Q&A)
 policy/            policy.example.toml (copy to policy.toml, which is gitignored)
-guard/             guard.py (loader), policy.py (Contract 2), events.py (decoder)
+guard/             guard.py (loader), policy.py (Contract 2), events.py (decoder),
+                   watch.py (re-capture renamed files and recreated cgroups)
 guard/bpf/         sg_common.h (Contract 1), syscallguard.bpf.c (hooks)
 bridge/            bridge.py: stdin JSON lines -> WebSocket, with SNAPSHOT and --fake
 dashboard/         Electron + React + Vite + TypeScript app (own README, docs/)
 demo/              agent.py, internal_api.py, attacker.py, reset.sh, up.sh, solo-policy.toml, REAL_AGENT.md, project/ (fake .env)
-tests/             test_policy.py, test_events.py, test_bridge.py, test_verdict.py (unprivileged);
-                   attack_matrix.py (root, VM)
+tests/             test_policy.py, test_events.py, test_bridge.py, test_verdict.py, test_watch.py
+                   (unprivileged); attack_matrix.py (root, VM)
 scripts/           check_env.sh, lsm_smoke_test.py, learn_allowlist.py, bench_overhead.py,
                    probe_cgroup_helper.py
 ```
@@ -57,7 +58,10 @@ Changing a contract means updating `ARCHITECTURE.md` **and** `guard/bpf/sg_commo
 - Never commit real secrets. `demo/project/.env` holds obviously fake values only.
 - `bridge/` and `dashboard/` must never import `bcc` or need root.
 - `guard.py` writes **only** JSON lines to stdout. All logs go to stderr.
-- Never edit `demo/project/.env` while the guard runs: an editor save can give it a new inode and protection silently stops. Restart the pipeline if you do.
+- Never edit `demo/project/.env` while the guard runs: an editor save can give it a new inode and
+  protection silently stops. Restart the pipeline if you do. (`fix/recapture-inodes` re-stats the
+  path and rewrites the map to close this, but that is **unverified in the VM**; until it passes
+  the steps in `docs/ROADMAP_10X.md` section 2.10, the rule stands.)
 - Restarting the guard means restarting the whole `guard.py | bridge.py` pipeline. The bridge cannot reattach.
 - Run the demo agent from a shell that has never opened `.env` (tags are inherited).
 - Kill `guard.py` to detach every hook instantly.
@@ -71,7 +75,7 @@ sudo python3 scripts/lsm_smoke_test.py
 sudo python3 scripts/probe_cgroup_helper.py   # can an LSM program call bpf_current_task_under_cgroup?
 
 # Guard + bridge (VM)
-sudo python3 guard/guard.py -p policy/policy.toml [--mode audit|enforce] [--debug] \
+sudo python3 guard/guard.py -p policy/policy.toml [--mode audit|enforce] [--watch-interval SECS] [--debug] \
   | python3 bridge/bridge.py --host 0.0.0.0 --port 8765
 
 # Scoped to one agent: only processes in that cgroup are tagged, so your own
@@ -101,7 +105,7 @@ python3 demo/agent.py --mode direct|curl|b64|ipv6|udp|preconnect|sendtolie --env
 demo/reset.sh
 
 # Tests
-python3 -m unittest tests/test_policy.py tests/test_events.py tests/test_bridge.py tests/test_verdict.py  # unprivileged, anywhere
+python3 -m unittest discover -s tests -p 'test_*.py'   # unprivileged, anywhere
 sudo python3 tests/attack_matrix.py --target 192.168.122.1:9999 # VM only
 
 # Overhead on untagged processes (VM, unprivileged; fresh shell)
@@ -152,13 +156,16 @@ Known gaps. Do NOT claim to block these, and do NOT silently try to fix them out
 - `ptrace` into untagged processes
 - Root attackers
 - A process whose thread-group leader exits while worker threads keep running (tag removed early)
-- An editor that saves `.env` by rename gives it a new inode; the guard reads the inode once at startup, so protection lapses until restart
+- An editor that saves `.env` by rename gives it a new inode; the guard reads the inode once at
+  startup, so protection lapses until restart. A fix is written but unverified (roadmap 2.10);
+  even once it lands there is a window between the rename and the map write
 - io_uring sends are **unverified**: claim neither that they are blocked nor that they get through
 - In scoped mode, anything the agent delegates to that lives outside its cgroup (a
   systemd-launched language server, `dockerd`, a user service) reads a protected file without
   being tagged. Scoping buys the false-positive fix at this cost
 - In scoped mode, the guard holds a reference to the cgroup it opened at startup, not to its
   path. If the agent's scope is torn down and recreated, the guard enforces nothing until it
-  is restarted. `up.sh status` reports it; nothing in the kernel does
+  is restarted. `up.sh status` reports it; nothing in the kernel does. A fix is written but
+  unverified (roadmap 2.10)
 
 A side effect, not a gap: a tagged process that resolves names through anything other than the `127.0.0.53` stub has its DNS blocked.

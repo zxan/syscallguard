@@ -2,7 +2,8 @@
 # guard.py: SyscallGuard loader and main loop. Runs as root, inside the VM only.
 # Contracts: ARCHITECTURE.md Contract 1 (maps), Contract 2 (policy), Contract 3 (CLI + JSON schema).
 #
-#   sudo python3 guard/guard.py -p POLICY [--mode audit|enforce] [--agent-cgroup DIR] [--debug]
+#   sudo python3 guard/guard.py -p POLICY [--mode audit|enforce] [--agent-cgroup DIR]
+#                               [--watch-interval SECS] [--debug]
 #
 # stdout: one JSON object per line, flushed. Every log line goes to stderr.
 # Exit codes: 0 clean shutdown on SIGINT/SIGTERM, 2 bad policy, 3 BPF load failure.
@@ -17,6 +18,7 @@ import time
 
 import events
 import policy
+import watch
 
 BPF_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "bpf")
 SG_MODE = {"audit": 1, "enforce": 2}   # SG_MODE_AUDIT / SG_MODE_ENFORCE in sg_common.h
@@ -107,6 +109,9 @@ def main():
                     help="restrict tagging to processes in this cgroup v2 directory "
                          "(e.g. the cgroup of a systemd-run --user --scope agent). "
                          "Without it, every process that reads a protected file is tagged.")
+    ap.add_argument("--watch-interval", type=float, default=2.0, metavar="SECS",
+                    help="how often to re-stat the protected paths and the agent cgroup, "
+                         "so a renamed file or a recreated cgroup is picked up (0 disables)")
     ap.add_argument("--debug", action="store_true", help="verbose logging on stderr")
     args = ap.parse_args()
     logging.basicConfig(stream=sys.stderr, level=logging.DEBUG if args.debug else logging.INFO,
@@ -153,6 +158,36 @@ def main():
                               boot_time_epoch=time.time() - time.clock_gettime(time.CLOCK_MONOTONIC),
                               mode=pol.mode)
 
+    watcher = None
+    if args.watch_interval > 0:
+        # .env's inode and the agent cgroup are both captured once above. A
+        # rename over the file or a recreated cgroup leaves the maps pointing at
+        # something that no longer exists, with nothing to report it, so re-stat
+        # both and rewrite the maps in place. There is still a window between the
+        # rename and the write in which the new file is unprotected.
+        prot = b["protected_inodes"]
+        index = {path: i for i, path in enumerate(pol.protect)}
+
+        def recapture_file(path, old_ino, new_ino):
+            prot[prot.Key(new_ino)] = prot.Leaf(index[path])   # add first: never neither
+            try:
+                del prot[prot.Key(old_ino)]
+            except KeyError:
+                pass
+            ctx.inode_paths[new_ino] = path                    # so events still resolve `file`
+            ctx.inode_paths.pop(old_ino, None)
+
+        def recapture_cgroup(path, _old_ino, _new_ino):
+            b["agent_cg"][0] = path
+
+        watcher = watch.Watcher(
+            protected=dict(zip(pol.protect, pol.inodes)),
+            cgroup=(agent_cgroup, os.stat(agent_cgroup).st_ino) if agent_cgroup else None,
+            on_file=recapture_file, on_cgroup=recapture_cgroup,
+            log=lambda m: log.warning("%s", m), interval=args.watch_interval)
+        log.info("watching for inode changes every %ss%s", args.watch_interval,
+                 " (inotify active)" if watcher.inotify else " (polling only)")
+
     def on_event(_cb_ctx, data, size):
         ev = events.decode_event(ctypes.string_at(data, size), ctx)
         if ev is None:
@@ -166,6 +201,10 @@ def main():
     log.info("ready: mode=%s; Ctrl-C to stop", pol.mode)
     while not stop:
         b.ring_buffer_poll(timeout=100)   # wakes every 100 ms to notice a signal
+        if watcher:
+            watcher.tick()
+    if watcher:
+        watcher.close()
     log.info("signal %d: shutting down, hooks detach on exit", stop[0])
     return 0
 

@@ -38,12 +38,12 @@ The original per-person files (milestones, work logs, prompts), `docs/PRD.md`, `
 
 ## 3. Current state
 
-Unprivileged tests, 19 Dec: `python3 -m unittest tests/test_policy.py tests/test_events.py tests/test_bridge.py tests/test_verdict.py` runs 63 tests, all pass. VM-side status below is from the recorded runs.
+Unprivileged tests, 20 Dec: `python3 -m unittest discover -s tests -p 'test_*.py'` runs 78 tests, all pass. VM-side status below is from the recorded runs.
 
 | Component | Path | State |
 |---|---|---|
 | Kernel hooks | `guard/bpf/` | Hooks **A** (file_open tag), **B** (socket_connect + `check_dest`), **C** (socket_sendmsg), **D** (fork inherit), **E** (exit untag) implemented and VM-verified. Scoped mode (`agent_cg`, hook A) is implemented and VM-verified for tagging in and out of the cgroup (20 Dec). It captures the cgroup once at startup: restarting the agent's scope silently stops enforcement until the guard restarts, and that path is **untested on a real kernel**. |
-| Guard loader | `guard/guard.py`, `policy.py`, `events.py` | Implemented per Contracts 2-3. The `solo` copy was verified in the VM (READY, TAG, UNTAG, exit codes 0/2, hooks detach on exit). The `main` copy, including the probe check, was verified in the VM on 19 Dec. Two independent implementations exist. |
+| Guard loader | `guard/guard.py`, `policy.py`, `events.py`, `watch.py` | Implemented per Contracts 2-3. The `solo` copy was verified in the VM (READY, TAG, UNTAG, exit codes 0/2, hooks detach on exit). The `main` copy, including the probe check, was verified in the VM on 19 Dec. Two independent implementations exist. |
 | Bridge | `bridge/bridge.py` | Implemented per Contract 4 (SNAPSHOT, GUARD_STATE, `--fake`). Verified against the real guard in the VM on `solo`. `tests/test_bridge.py` (ported from `solo`, 9 tests) covers `main`'s bridge state, snapshot, `GUARD_STATE` and `--fake` story. |
 | Dashboard | `dashboard/` | Full Electron + React app. Verified against the mock bridge and the embedded demo feed (browser and desktop checks, recorded evidence in `dashboard/artifacts/`). Verification against the **real** bridge on `main` is unrecorded. |
 | Demo kit | `demo/` | `agent.py` (modes direct, curl, udp, b64, preconnect, ipv6, sendtolie), `internal_api.py`, `attacker.py`, `reset.sh`, `up.sh` (one-command bring-up), supply-chain scenario (`project/Makefile`, `project/tools/preflight.py`), `REAL_AGENT.md`, fake `.env`. Baseline and guarded runs verified. |
@@ -125,6 +125,16 @@ Not verified. Nothing in these docs may claim any of them:
 - **Slice recreation** on a real kernel: that a recreated cgroup leaves the guard enforcing nothing, and that `up.sh status` catches it. Only the inode comparison was tested, on the host.
 - **A real agent run**: the harness has never been driven end to end by any agent.
 - **Hook A's overhead**: the one benchmark measured hooks B and C on the send path, with no scoped gate in it.
+
+## 6b. The two capture-once lapses
+
+`protected_inodes` holds `.env` by inode and `agent_cg` holds a reference to the agent's cgroup. Both are captured once at startup, and the path outlives the object: rename a new file over `.env`, or recreate the slice, and the guard protects nothing without reporting anything.
+
+`guard/watch.py`, on branch `fix/recapture-inodes`, re-stats both from the guard's poll loop and rewrites the maps in place: no reload, no BPF change, no contract change. inotify covers the file's parent directory; the cgroup is polled, because on cgroup v2 `inotify_add_watch` succeeds and then reports no creation events (measured 20 Dec on 7.2.11). Every re-capture is logged with both inodes.
+
+**Unverified in the VM.** 15 unit tests cover the inode diffing and the bookkeeping on the host; the map writes need root. The acceptance steps are in [docs/ROADMAP_10X.md](docs/ROADMAP_10X.md) section 2.10, and step 1 reproduces the lapse on `main` before the fix. Until those pass, both gaps stay in `AGENTS.md` as open.
+
+A window stays open either way: between the rename and the map write the new file is unprotected. No event type was added, because that would be Contract 3 and is a separate decision.
 
 ## 7. Roadmap and open questions
 
