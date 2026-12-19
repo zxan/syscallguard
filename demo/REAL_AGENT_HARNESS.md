@@ -37,9 +37,10 @@ systemd reads a dash in a slice name as hierarchy, so `sg-agent.slice` is create
 under an `sg.slice` parent. That is cosmetic: `slice_path` asks systemd for the
 unit's `ControlGroup`, so it gets the real path either way.
 
-Scoped mode has only ever been reasoned about, never loaded. Until helper 37
-is proven to pass the verifier in an LSM program on 7.2, the harness cannot
-run at all.
+Scoped mode loads and tags correctly on 7.2.10-200.fc44, verified 20 Dec
+(CONTEXT.md 6a), including the subtree match this layout depends on: a `cat` in a
+child scope of the slice is tagged. What is still unproven is this harness, which
+has never been driven end to end by a real agent.
 
 ## Verdicts
 

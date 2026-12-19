@@ -80,7 +80,8 @@ sudo python3 guard/guard.py -p policy/policy.toml [--mode audit|enforce] [--debu
 systemd-run --user --scope --unit=sg-agent -- bash   # terminal 1: the agent's shell
 bash demo/up.sh start --attacker <ip> --agent-unit sg-agent   # terminal 2, resolves the path
 bash demo/up.sh status      # warns loudly if that scope was recreated under the guard
-# Then run the agent in terminal 1's shell. UNVERIFIED in the VM, see CONTEXT.md.
+# Then run the agent in terminal 1's shell. Tagging in and out of the cgroup is
+# VM-verified (20 Dec); the stale-scope and error paths are not. See CONTEXT.md 6a.
 # Without up.sh: sudo python3 guard/guard.py -p policy/policy.toml --agent-cgroup <dir>
 
 # Bridge without a kernel (any OS)

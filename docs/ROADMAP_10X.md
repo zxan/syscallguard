@@ -55,12 +55,20 @@ The problem slide currently argues from IBM averages. Replace the argument with 
 
 **Honest caveat it surfaces:** s1ngularity exfiltrated *to GitHub*, a destination a coding agent legitimately needs. Process tagging stops it only if GitHub is **not** on the allowlist for tagged processes. Rule of thumb to state: allowlist the agent's *model API* and internal services; never the general-purpose code hosts.
 
-### 2.2 Agent-scoped mode (impact: huge · **written 19 Dec, unverified in the VM**)
+### 2.2 Agent-scoped mode (impact: huge · **verified in the VM 20 Dec, in part**)
 
 Implemented as `guard.py --agent-cgroup DIR` plus `config.scoped` and the `agent_cg` cgroup array
-(Contract 1). Hook A skips tagging for anything outside that cgroup. Compiles on the host and bcc
-rewrites `check_current_task`, but no privileged load has happened, so the verifier may still reject
-`bpf_current_task_under_cgroup` in an LSM program. **Verify before trusting it:**
+(Contract 1). Hook A skips tagging for anything outside that cgroup.
+
+`bpf_current_task_under_cgroup` is accepted in a BPF LSM program on 7.2.10-200.fc44:
+`scripts/probe_cgroup_helper.py` printed YES, and the subtree match is confirmed by a `cat` in a
+child scope being tagged. Audit and enforce both behave: outside the slice nothing is tagged,
+inside it `make test` is tagged and its exfil blocked, and the attacker received nothing.
+
+Still unverified, and not to be claimed: the fail-closed path when the helper errors, slice
+recreation on a real kernel, any real agent run, and hook A's own overhead.
+
+**The checks that were run:**
 
 ```bash
 systemd-run --user --scope --unit=sg-agent -- bash          # terminal 1
@@ -72,9 +80,10 @@ python3 demo/agent.py --mode direct --attacker <IP> ...       # terminal 1: expe
 sudo python3 tests/attack_matrix.py --target <IP>:9999        # unscoped, must still pass
 ```
 
-If the load fails with a verifier message naming helper 37, fall back to `bpf_get_current_cgroup_id()`
-compared against a value in `config`: one exact cgroup instead of a subtree, which still covers a
-systemd scope because the agent's children stay in it.
+The fallback, if a future kernel rejects the helper: `bpf_get_current_cgroup_id()` compared against
+a value in `config`. That matches one exact cgroup instead of a subtree, which still covers a
+systemd scope because the agent's children stay in it, but would not cover the child-scope layout
+`demo/real_agent.sh` uses.
 
 The original plan follows.
 Today **every** process that reads `.env` is restricted, including the developer's own `npm run dev`. That's the adoption killer. Scope enforcement to the agent's process tree via a cgroup:
@@ -100,7 +109,7 @@ Done in userspace: `up.sh` now tees every event to `/tmp/syscallguard/events.jso
 Today a blocked agent sees `EPERM` and may retry or "work around" it. Claude Code supports hooks that run after a tool call: a tiny hook that reads the bridge's last `BLOCK` for that process tree and returns "blocked by SyscallGuard policy: exfiltration of .env to X; do not retry". The agent then explains the block to the user instead of fighting it. Nobody else in the BPF LSM space does agent-aware feedback: it's a genuine novelty point.
 
 ### 2.7 Measure the overhead (impact: medium · effort: 2 hours)
-Hook C fires on **every** send on the box, so "one hash lookup" now needs a number. Benchmark: 1M `sendto()` on loopback, untagged, guard off vs on; plus `iperf3` throughput. Put the result on the feasibility slide. Harness: `scripts/bench_overhead.py`.
+Hook C fires on **every** send on the box, so "one hash lookup" now needs a number. Benchmark: 1M `sendto()` on loopback, untagged, guard off vs on; plus `iperf3` throughput. Put the result on the feasibility slide. Harness: `scripts/bench_overhead.py`, which records the guard's mode, the commit and a timestamp alongside each result.
 
 First VM run (19 Dec 2026, medians of 7 rounds, one off/on pair, untagged process):
 
@@ -109,7 +118,7 @@ First VM run (19 Dec 2026, medians of 7 rounds, one off/on pair, untagged proces
 | Loopback UDP `sendto()`, 64 bytes (Python) | 4140.63 ns | 4302.22 ns | +161.59 ns (+3.9%) | 2.1% |
 | `iperf3` loopback TCP | 34.00 Gbit/s | 33.02 Gbit/s | -0.97 Gbit/s (-2.9%) | 12.6% |
 
-The per-send cost is larger than the spread; the throughput difference is within noise. A repeat guard-off run to rule out drift has not been done.
+The per-send cost is larger than the spread; the throughput difference is within noise. A repeat guard-off run to rule out drift has not been done. This measured hooks B and C on the send path: **hook A's cost, and the scoped gate's, are not in these numbers.** The three JSON files from that run predate the provenance fields and are not kept as evidence.
 
 ### 2.8 Taint through pipes and temp files (S2)
 You parked this, correctly, for judges. It's still the biggest *technical* gap (`cat .env | curl`, and s1ngularity's `/tmp/inventory.txt` staging). Do it only after 2.2–2.4; it touches the hottest paths (`file_permission`).

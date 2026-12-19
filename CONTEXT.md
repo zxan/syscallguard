@@ -2,7 +2,7 @@
 
 Hand this file (plus `AGENTS.md` and `ARCHITECTURE.md`) to any agent or developer who is new to the project. It is the one place that says where things stand. Keep it current: update it in the same commit as the change that makes it wrong.
 
-Last reviewed: 2026-12-19 (hook C verified in the VM). Facts below come from the repo, its git history and the original design docs (now only in git history, see section 2). Anything not recorded there is marked **unrecorded**; do not assume it.
+Last reviewed: 2026-12-20 (scoped mode verified in the VM). Facts below come from the repo, its git history and the original design docs (now only in git history, see section 2). Anything not recorded there is marked **unrecorded**; do not assume it.
 
 ## 1. What this is
 
@@ -31,6 +31,8 @@ Full rules, commands and known gaps: [AGENTS.md](AGENTS.md). Interfaces and desi
 | 18 Dec | Branch `feat/hook-c-and-10x` created: hook C, `demo/up.sh`, supply-chain scenario, real-agent kit, `sendtolie` mode, `learn_allowlist.py`, `docs/ROADMAP_10X.md`. |
 | 19 Dec | Hook C verified in the VM (kernel 7.2.10-200.fc44): three LSM programs attached; audit mode gave `WOULD_BLOCK hook=sendmsg`; enforce mode blocked `udp`, `preconnect`, `sendtolie`, `direct` and `supply` with nothing reaching the attacker; the untagged control connected; `attack_matrix.py` all PASS, zero XFAIL. |
 | 19 Dec | `feat/hook-c-and-10x` merged to `main` and deleted (tag `hook-c-verified`). `solo` retired (tag `solo-oct-freeze`). First overhead benchmark. Contract 2 clarified twice. |
+| 19 Dec | Scoped mode written (`sg_config.scoped`, `agent_cg`), the real-agent harness reviewed, and a standalone probe written for the cgroup helper. |
+| 20 Dec | Verified in the VM: `bpf_current_task_under_cgroup` loads in an LSM program, scoped tagging follows the cgroup subtree in audit and enforce, and the comment trim did not break the kernel program. Both branches merged. |
 
 The original per-person files (milestones, work logs, prompts), `docs/PRD.md`, `docs/PROJECT_BRIEF.md` (the full original design brief) and `docs/shared.md` (the cross-track change log) are recoverable from git: `git show b57f8bc:<path>`, for example `git show b57f8bc:guard/docs/azaan.md`.
 
@@ -40,12 +42,13 @@ Unprivileged tests, 19 Dec: `python3 -m unittest tests/test_policy.py tests/test
 
 | Component | Path | State |
 |---|---|---|
-| Kernel hooks | `guard/bpf/` | Hooks **A** (file_open tag), **B** (socket_connect + `check_dest`), **C** (socket_sendmsg), **D** (fork inherit), **E** (exit untag) implemented and VM-verified. Scoped mode (`agent_cg`, hook A) is written but **not yet loaded in the VM**. It captures the cgroup once at startup: restarting the agent's scope silently stops enforcement until the guard restarts. |
+| Kernel hooks | `guard/bpf/` | Hooks **A** (file_open tag), **B** (socket_connect + `check_dest`), **C** (socket_sendmsg), **D** (fork inherit), **E** (exit untag) implemented and VM-verified. Scoped mode (`agent_cg`, hook A) is implemented and VM-verified for tagging in and out of the cgroup (20 Dec). It captures the cgroup once at startup: restarting the agent's scope silently stops enforcement until the guard restarts, and that path is **untested on a real kernel**. |
 | Guard loader | `guard/guard.py`, `policy.py`, `events.py` | Implemented per Contracts 2-3. The `solo` copy was verified in the VM (READY, TAG, UNTAG, exit codes 0/2, hooks detach on exit). The `main` copy, including the probe check, was verified in the VM on 19 Dec. Two independent implementations exist. |
 | Bridge | `bridge/bridge.py` | Implemented per Contract 4 (SNAPSHOT, GUARD_STATE, `--fake`). Verified against the real guard in the VM on `solo`. `tests/test_bridge.py` (ported from `solo`, 9 tests) covers `main`'s bridge state, snapshot, `GUARD_STATE` and `--fake` story. |
 | Dashboard | `dashboard/` | Full Electron + React app. Verified against the mock bridge and the embedded demo feed (browser and desktop checks, recorded evidence in `dashboard/artifacts/`). Verification against the **real** bridge on `main` is unrecorded. |
 | Demo kit | `demo/` | `agent.py` (modes direct, curl, udp, b64, preconnect, ipv6, sendtolie), `internal_api.py`, `attacker.py`, `reset.sh`, `up.sh` (one-command bring-up), supply-chain scenario (`project/Makefile`, `project/tools/preflight.py`), `REAL_AGENT.md`, fake `.env`. Baseline and guarded runs verified. |
-| Attack matrix | `tests/attack_matrix.py` | Supports `--target` and an untagged control. Passing run recorded 19 Dec 2026: all PASS, zero XFAIL. |
+| Attack matrix | `tests/attack_matrix.py` | Supports `--target`, an untagged control, and a sibling-pipeline cell that rides along as XFAIL. Passing runs recorded 19 Dec (all PASS, zero XFAIL, before the XFAIL cell existed) and 20 Dec (16/16 with 2 XFAIL, on `main` after the comment trim and on the harness branch). |
+| Real-agent harness | `demo/real_agent.sh`, `demo/verdict.py` | Reviewed and corrected; `verdict.py` covered by `tests/test_verdict.py`. **Never run end to end**: no real agent has been driven through it. |
 | Presentation | `docs/presentation/` | Runbook, demo-day runsheet, judge Q&A. Talk track was never written (empty stub removed). |
 
 ### Milestones
@@ -104,6 +107,25 @@ Condensed from the original change log (`git show b57f8bc:docs/shared.md`). Appe
 - 19 Dec: Contract 1 gains `sg_config.scoped` and a sixth map, `agent_cg` (`BPF_CGROUP_ARRAY`, one slot). With `guard.py --agent-cgroup DIR`, hook A tags only processes inside that cgroup; without the flag nothing changes. `sg_event` is untouched, so the decoder, bridge and dashboard are unaffected. **Not yet loaded in the VM**: whether an LSM program may call `bpf_current_task_under_cgroup` on 7.2 is unproven.
 - 19 Dec: Contract 2 pins two cases down. An invalid `mode` in the policy file is rejected even when a valid `--mode` overrides it (a security loader fails loudly rather than guessing); this was already the behaviour and is now the decision. An IPv4-mapped IPv6 range in `allow` is rejected, because `check_dest` folds mapped destinations into IPv4 before the lookup and such an entry would never be matched.
 
+## 6a. Scoped mode: what the 20 Dec VM run proved
+
+All in the VM on kernel 7.2.10-200.fc44.
+
+Verified:
+
+- **The helper loads.** `scripts/probe_cgroup_helper.py` printed YES: the control program and the probe both loaded, so `bpf_current_task_under_cgroup` is accepted in a BPF LSM program here, and slot 0 accepted a cgroup path.
+- **The comment trim is harmless.** `main` loaded, and the full matrix gave 16/16 with 2 XFAIL (the sibling-pipeline cell, once per mode).
+- **Scoped tagging, audit.** `cat .env` outside `sg-agent.slice` produced no `TAG`. The same command inside the slice, in a child scope, tagged `cat` — which also shows the helper matching the whole subtree, not just the exact cgroup.
+- **Scoped tagging, enforce.** `make test` inside the slice gave `TAG`, a `BLOCK` on connect to the attacker, then `UNTAG`, with `EPERM` surfacing and `tests: 3 passed` still printed. The attacker received nothing from that run. The same command outside the slice leaked, as designed.
+- **No regression unscoped.** The matrix on the harness branch also gave 16/16 with 2 XFAIL.
+
+Not verified. Nothing in these docs may claim any of them:
+
+- The **fail-closed error path**: a negative return from `check_current_task` still tagging. Only the clean 0 and 1 cases were exercised.
+- **Slice recreation** on a real kernel: that a recreated cgroup leaves the guard enforcing nothing, and that `up.sh status` catches it. Only the inode comparison was tested, on the host.
+- **A real agent run**: the harness has never been driven end to end by any agent.
+- **Hook A's overhead**: the one benchmark measured hooks B and C on the send path, with no scoped gate in it.
+
 ## 7. Roadmap and open questions
 
 The roadmap is [docs/ROADMAP_10X.md](docs/ROADMAP_10X.md), section 2.
@@ -111,7 +133,6 @@ The roadmap is [docs/ROADMAP_10X.md](docs/ROADMAP_10X.md), section 2.
 Open questions:
 
 - A broad IPv6 `allow` range such as `::/0` still will not match a mapped destination, for the same reason mapped entries are now rejected. Narrow entries are rejected with a clear error; this broad case is not. Worth closing?
-- Does kernel 7.2 allow `bpf_current_task_under_cgroup` in a BPF LSM program? It compiles and bcc rewrites it, but only a privileged load proves the verifier accepts it. If it does not, scoped mode needs `bpf_get_current_cgroup_id()` compared against a value in `config` instead, which matches one cgroup exactly rather than a subtree.
 - Should `READY` carry the scope, so the dashboard can say "scoped to the agent" instead of a blanket "Protected"? That is a Contract 3 change and would ripple to the bridge and dashboard.
 - Hook C has no mode that sends to a mapped address via `msg_name`, so only hook B's mapped handling is covered by a test (`agent.py --mode ipv6`, verified 19 Dec).
 - Is the VM's static IP really fixed? `solo-notes` say it was set static; `demo-day.md` says to check every boot.
