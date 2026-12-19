@@ -122,6 +122,8 @@ You parked this, correctly, for judges. It's still the biggest *technical* gap (
 - **`AF_UNIX` and fd passing:** a tagged process can hand a connected socket to an untagged one over a Unix socket (`SCM_RIGHTS`); the untagged process sends freely.
 - **io_uring sends:** expected to hit `security_socket_sendmsg` via `sock_sendmsg`; *verify* with a test before claiming it.
 - **Allowlisted destinations** (GitHub, package registries): tagging can't tell a legit push from exfiltration to the same host. 2.1's rule of thumb is the mitigation.
+- **Scoped mode, delegated work:** with `--agent-cgroup`, anything the agent hands work to that lives outside its cgroup (a systemd-launched language server, `dockerd`, a user service) reads the secret untagged and sends freely. This is the price of the false-positive fix, not a footnote.
+- **Scoped mode, recreated cgroup:** the map holds a reference to the cgroup opened at startup, not its path. Restart the agent's scope and the guard silently enforces nothing: every process in the new scope reads as outside the cgroup. `up.sh status` compares inodes and says so, but the kernel side cannot notice. Same shape as the `.env` rename lapse, and the two want designing together.
 - **Hook C and DNS:** a tagged process resolving through anything other than the `127.0.0.53` stub will have its DNS blocked. Fedora uses the stub; say so in the README.
 
 ## 4. Four-week plan

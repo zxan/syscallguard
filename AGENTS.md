@@ -71,13 +71,13 @@ sudo python3 guard/guard.py -p policy/policy.toml [--mode audit|enforce] [--debu
   | python3 bridge/bridge.py --host 0.0.0.0 --port 8765
 
 # Scoped to one agent: only processes in that cgroup are tagged, so your own
-# tools keep working. Terminal 1 opens a shell inside a fresh scope:
-systemd-run --user --scope --unit=sg-agent -- bash
-awk -F: '{print "/sys/fs/cgroup"$3}' /proc/self/cgroup    # its cgroup path
-# Terminal 2, with that path:
-sudo python3 guard/guard.py -p policy/policy.toml --agent-cgroup <path> --mode enforce \
-  | python3 bridge/bridge.py --host 0.0.0.0 --port 8765
+# tools keep working. ORDER MATTERS: the scope must exist before the guard starts,
+# and the guard must be restarted whenever the agent's scope restarts.
+systemd-run --user --scope --unit=sg-agent -- bash   # terminal 1: the agent's shell
+bash demo/up.sh start --attacker <ip> --agent-unit sg-agent   # terminal 2, resolves the path
+bash demo/up.sh status      # warns loudly if that scope was recreated under the guard
 # Then run the agent in terminal 1's shell. UNVERIFIED in the VM, see CONTEXT.md.
+# Without up.sh: sudo python3 guard/guard.py -p policy/policy.toml --agent-cgroup <dir>
 
 # Bridge without a kernel (any OS)
 python3 bridge/bridge.py --fake --port 8765
@@ -149,5 +149,11 @@ Known gaps. Do NOT claim to block these, and do NOT silently try to fix them out
 - A process whose thread-group leader exits while worker threads keep running (tag removed early)
 - An editor that saves `.env` by rename gives it a new inode; the guard reads the inode once at startup, so protection lapses until restart
 - io_uring sends are **unverified**: claim neither that they are blocked nor that they get through
+- In scoped mode, anything the agent delegates to that lives outside its cgroup (a
+  systemd-launched language server, `dockerd`, a user service) reads a protected file without
+  being tagged. Scoping buys the false-positive fix at this cost
+- In scoped mode, the guard holds a reference to the cgroup it opened at startup, not to its
+  path. If the agent's scope is torn down and recreated, the guard enforces nothing until it
+  is restarted. `up.sh status` reports it; nothing in the kernel does
 
 A side effect, not a gap: a tagged process that resolves names through anything other than the `127.0.0.53` stub has its DNS blocked.

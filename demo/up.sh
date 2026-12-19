@@ -2,6 +2,7 @@
 # demo/up.sh: one command brings the whole demo up inside the VM, or takes it down.
 #
 #   bash demo/up.sh start --attacker <ip> [--mode enforce|audit] [--allow-host <name>]...
+#                          [--agent-unit <systemd scope>]
 #   bash demo/up.sh status
 #   bash demo/up.sh stop
 #
@@ -10,20 +11,38 @@
 # waits for READY, and writes /tmp/syscallguard/aliases.sh (the stage commands).
 # --allow-host api.anthropic.com is what lets a REAL agent keep talking to its model even
 # after it reads .env. Re-run start if DNS for those hosts changes.
+#
+# --agent-unit scopes tagging to one systemd user scope, so only the agent is restricted and
+# the developer's own tools are not. The scope must already exist:
+#   systemd-run --user --scope --unit=sg-agent -- bash
+# The map holds a reference to that cgroup, not to its path, so restarting the agent's scope
+# means restarting the guard. `up.sh status` compares inodes and says so when it goes stale.
 set -euo pipefail
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 LOG=/tmp/syscallguard
 mkdir -p "$LOG"
 cmd="${1:-status}"; [ $# -gt 0 ] && shift
-ATK=""; MODE=enforce; HOSTS=()
+ATK=""; MODE=enforce; HOSTS=(); UNIT=
 while [ $# -gt 0 ]; do
   case "$1" in
     --attacker)   ATK="$2"; shift 2 ;;
     --mode)       MODE="$2"; shift 2 ;;
     --allow-host) HOSTS+=("$2"); shift 2 ;;
+    --agent-unit) UNIT="$2"; shift 2 ;;
     *) echo "up.sh: unknown argument: $1" >&2; exit 2 ;;
   esac
 done
+
+# Print the cgroup v2 directory of a systemd user scope, or fail.
+resolve_cgroup() {
+  local unit="$1" rel path
+  case "$unit" in *.scope|*.service|*.slice) ;; *) unit="$unit.scope" ;; esac
+  rel=$(systemctl --user show -p ControlGroup --value "$unit" 2>/dev/null || true)
+  if [ -n "$rel" ] && [ -d "/sys/fs/cgroup$rel" ]; then printf '%s\n' "/sys/fs/cgroup$rel"; return 0; fi
+  path=$(find /sys/fs/cgroup -type d -name "$unit" -print -quit 2>/dev/null || true)
+  [ -n "$path" ] && { printf '%s\n' "$path"; return 0; }
+  return 1
+}
 
 stop() {
   sudo -n pkill -f "guard/guard.py" 2>/dev/null || true
@@ -39,13 +58,47 @@ status() {
     echo "  LSM programs loaded: $(sudo -n bpftool prog list 2>/dev/null | grep -cE 'lsm  name (file_open|socket_connect|socket_sendmsg)' || true) (expect 3)"
   fi
   [ -s "$LOG/guard.err" ] && echo "  guard: $(tail -1 "$LOG/guard.err")"
-  return 0
+
+  # A scoped guard holds a reference to the cgroup it opened, not to its path. If that scope
+  # was torn down and recreated, the path still resolves but points at a different cgroup, so
+  # nothing in the new scope is ever tagged and the guard enforces nothing while looking fine.
+  local rc=0 line path ino now
+  line=$(grep -o 'scoped: cgroup=[^ ]* ino=[0-9]*' "$LOG/guard.err" 2>/dev/null | tail -1 || true)
+  if [ -n "$line" ] && pgrep -f guard/guard.py >/dev/null; then
+    path=${line#scoped: cgroup=}; path=${path%% ino=*}
+    ino=${line##*ino=}
+    if [ ! -d "$path" ]; then
+      echo "  SCOPE GONE: $path no longer exists." >&2
+      echo "              The guard is tagging NOTHING. Restart it." >&2
+      rc=1
+    else
+      now=$(stat -c %i "$path")
+      if [ "$now" != "$ino" ]; then
+        echo "  SCOPE STALE: $path was recreated (inode $ino -> $now)." >&2
+        echo "               The guard still holds the dead cgroup and is enforcing NOTHING." >&2
+        echo "               Restart the guard, not just the agent." >&2
+        rc=1
+      else
+        echo "  scope $path (inode $now, matches)"
+      fi
+    fi
+  fi
+  return $rc
 }
 
 start() {
   [ -n "$ATK" ] || { echo "up.sh: --attacker <ip> is required (the machine running attacker.py)" >&2; exit 2; }
   case "$MODE" in enforce|audit) ;; *) echo "up.sh: --mode must be enforce or audit" >&2; exit 2 ;; esac
   grep -qw bpf /sys/kernel/security/lsm || { echo "up.sh: BPF LSM is not active" >&2; exit 1; }
+  CGROUP=""
+  if [ -n "$UNIT" ]; then
+    CGROUP=$(resolve_cgroup "$UNIT") || {
+      echo "up.sh: no cgroup for unit '$UNIT'. Start the agent's scope first, then re-run:" >&2
+      echo "         systemd-run --user --scope --unit=${UNIT%.scope} -- bash" >&2
+      exit 2
+    }
+    echo "up.sh: scoping to $CGROUP (inode $(stat -c %i "$CGROUP"))"
+  fi
   sudo -v
   stop
 
@@ -65,7 +118,8 @@ start() {
 
   nohup python3 "$REPO/demo/internal_api.py" > "$LOG/internal_api.log" 2>&1 &
   : > "$LOG/guard.err"
-  nohup bash -c "sudo -n python3 -B '$REPO/guard/guard.py' -p '$POL' --mode '$MODE' 2>>'$LOG/guard.err' | tee -a '$LOG/events.jsonl' \
+  SCOPE_ARG=""; [ -n "$CGROUP" ] && SCOPE_ARG="--agent-cgroup '$CGROUP'"
+  nohup bash -c "sudo -n python3 -B '$REPO/guard/guard.py' -p '$POL' --mode '$MODE' $SCOPE_ARG 2>>'$LOG/guard.err' | tee -a '$LOG/events.jsonl' \
     | python3 '$REPO/bridge/bridge.py' --host 0.0.0.0 --port 8765 2>>'$LOG/bridge.err'" >/dev/null 2>&1 &
 
   for _ in $(seq 1 60); do grep -q 'ready' "$LOG/guard.err" && break; sleep 0.5; done

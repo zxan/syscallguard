@@ -119,12 +119,18 @@ def main():
         return 2
     for ino, path in pol.inode_paths.items():
         log.info("protecting ino=%d %s", ino, path)
+    agent_cgroup = None
     if args.agent_cgroup:
         # Fail before loading: a missing cgroup must not leave the guard tagging nothing.
-        if not os.path.isdir(args.agent_cgroup):
+        agent_cgroup = os.path.realpath(args.agent_cgroup)
+        if not os.path.isdir(agent_cgroup):
             log.error("--agent-cgroup is not a directory: %s", args.agent_cgroup)
             return 2
-        log.info("scoped: only processes under %s can be tagged", args.agent_cgroup)
+        # The map will hold a reference to this cgroup, not to its path. If the agent's scope
+        # is torn down and recreated, the path comes back pointing at a different cgroup and
+        # nothing in it is ever tagged. The inode is how `up.sh status` catches that.
+        log.info("scoped: cgroup=%s ino=%d", agent_cgroup, os.stat(agent_cgroup).st_ino)
+        log.info("scoped: restart the guard whenever the agent's scope restarts")
     else:
         log.info("unscoped: any process that reads a protected file is tagged")
 
@@ -136,7 +142,7 @@ def main():
     if os.geteuid() != 0:
         log.warning("not root: loading BPF will fail")
     try:
-        b = load_bpf(pol, args.agent_cgroup)
+        b = load_bpf(pol, agent_cgroup)
     except Exception as e:
         emit(guard_event("ERROR", pol.mode, message=f"BPF load failed: {e}"))
         log.error("BPF load failed: %s", e)
