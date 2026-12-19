@@ -36,7 +36,7 @@ The original per-person files (milestones, work logs, prompts), `docs/PRD.md`, `
 
 ## 3. Current state
 
-Unprivileged tests, 19 Dec: `python3 -m unittest tests/test_policy.py tests/test_events.py tests/test_bridge.py` runs 48 tests, all pass. VM-side status below is from the recorded runs.
+Unprivileged tests, 19 Dec: `python3 -m unittest tests/test_policy.py tests/test_events.py tests/test_bridge.py tests/test_verdict.py` runs 63 tests, all pass. VM-side status below is from the recorded runs.
 
 | Component | Path | State |
 |---|---|---|

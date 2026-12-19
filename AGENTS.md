@@ -31,7 +31,8 @@ guard/bpf/         sg_common.h (Contract 1), syscallguard.bpf.c (hooks)
 bridge/            bridge.py: stdin JSON lines -> WebSocket, with SNAPSHOT and --fake
 dashboard/         Electron + React + Vite + TypeScript app (own README, docs/)
 demo/              agent.py, internal_api.py, attacker.py, reset.sh, up.sh, solo-policy.toml, REAL_AGENT.md, project/ (fake .env)
-tests/             test_policy.py, test_events.py, test_bridge.py (unprivileged); attack_matrix.py (root, VM)
+tests/             test_policy.py, test_events.py, test_bridge.py, test_verdict.py (unprivileged);
+                   attack_matrix.py (root, VM)
 scripts/           check_env.sh, lsm_smoke_test.py, learn_allowlist.py, bench_overhead.py
 ```
 
@@ -96,7 +97,7 @@ python3 demo/agent.py --mode direct|curl|b64|ipv6|udp|preconnect|sendtolie --env
 demo/reset.sh
 
 # Tests
-python3 -m unittest tests/test_policy.py tests/test_events.py tests/test_bridge.py   # unprivileged, anywhere
+python3 -m unittest tests/test_policy.py tests/test_events.py tests/test_bridge.py tests/test_verdict.py  # unprivileged, anywhere
 sudo python3 tests/attack_matrix.py --target 192.168.122.1:9999 # VM only
 
 # Overhead on untagged processes (VM, unprivileged; fresh shell)

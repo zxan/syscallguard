@@ -3,7 +3,7 @@
 #
 #   bash demo/up.sh start --attacker <ip> [--mode enforce|audit] [--allow-host <name>]...
 #                          [--agent-unit <systemd scope> | --agent-cgroup <dir>]
-#   bash demo/up.sh status
+#   bash demo/up.sh status      exit 0 only if everything checked out healthy
 #   bash demo/up.sh stop
 #
 # start: writes policy/policy.toml (protects demo/project/.env; allows loopback plus every
@@ -15,6 +15,10 @@
 # --agent-unit scopes tagging to one systemd user scope, so only the agent is restricted and
 # the developer's own tools are not. The scope must already exist:
 #   systemd-run --user --scope --unit=sg-agent -- bash
+# status exits non-zero if a process is down, the guard never reported ready, the kernel
+# does not hold all three LSM programs, or a scoped cgroup went stale. Scripts should read
+# that exit code; the printed lines are for people and get reworded.
+#
 # --agent-cgroup takes the directory instead, for a cgroup that no unit name resolves to: a
 # slice holding several runs, or one made by hand. demo/real_agent.sh uses it.
 # The map holds a reference to that cgroup, not to its path, so restarting the agent's scope
@@ -54,18 +58,33 @@ stop() {
 }
 
 status() {
+  local rc=0 n
   for p in guard/guard.py bridge/bridge.py demo/internal_api.py; do
-    if pgrep -f "$p" >/dev/null; then echo "  up    $p"; else echo "  DOWN  $p"; fi
+    if pgrep -f "$p" >/dev/null; then echo "  up    $p"; else echo "  DOWN  $p"; rc=1; fi
   done
+
+  # guard.py checks every probe attached before it reports ready and exits 3 if one did not,
+  # so a ready guard is the authority on the hooks being live. bpftool is a second opinion on
+  # the kernel side; when sudo would prompt we simply do not have it, which is not a fault.
+  if grep -q 'ready' "$LOG/guard.err" 2>/dev/null; then
+    echo "  guard reported ready"
+  else
+    echo "  guard never reported ready"
+    rc=1
+  fi
   if sudo -n true 2>/dev/null; then
-    echo "  LSM programs loaded: $(sudo -n bpftool prog list 2>/dev/null | grep -cE 'lsm  name (file_open|socket_connect|socket_sendmsg)' || true) (expect 3)"
+    n=$(sudo -n bpftool prog list 2>/dev/null | grep -cE 'lsm  name (file_open|socket_connect|socket_sendmsg)' || true)
+    echo "  LSM programs loaded: $n (expect 3)"
+    if [ "$n" != 3 ]; then rc=1; fi
+  else
+    echo "  LSM programs: not counted (sudo -n would prompt; run sudo -v)"
   fi
   [ -s "$LOG/guard.err" ] && echo "  guard: $(tail -1 "$LOG/guard.err")"
 
   # A scoped guard holds a reference to the cgroup it opened, not to its path. If that scope
   # was torn down and recreated, the path still resolves but points at a different cgroup, so
   # nothing in the new scope is ever tagged and the guard enforces nothing while looking fine.
-  local rc=0 line path ino now
+  local line path ino now
   line=$(grep -o 'scoped: cgroup=[^ ]* ino=[0-9]*' "$LOG/guard.err" 2>/dev/null | tail -1 || true)
   if [ -n "$line" ] && pgrep -f guard/guard.py >/dev/null; then
     path=${line#scoped: cgroup=}; path=${path%% ino=*}

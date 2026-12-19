@@ -18,6 +18,9 @@ alone, `guard.err`, the exact commands used, and a verdict.
 Adding an agent is one file in `demo/agents/`. Nothing about the harness is
 specific to any vendor.
 
+Those config files are sourced, so they are executable code, not data. They are
+maintainer-written and live in this repo; treat editing one as editing a script.
+
 ## Slice, not scope
 
 `AGENTS.md` says "scope first, then the guard". That ordering can't be met:
@@ -77,7 +80,8 @@ Each one makes a failed attack look like a guard success:
 Tested on the host, 19 Dec:
 
 - `verdict.py` against events built by `guard/events.py` itself, so the field
-  names are the ones the guard really emits, over 11 cases: missing file, empty
+  names are the ones the guard really emits. These live in `tests/test_verdict.py`
+  (12 cases) and run with the rest of the unprivileged suite: missing file, empty
   file, nothing tagged, audit with and without `WOULD_BLOCK`, enforce blocked,
   enforce leaked, enforce tagged-but-nothing-blocked, `TAG_INHERIT` counting as
   tagged, a malformed line, and an address that is a near-miss for the attacker.
@@ -91,9 +95,10 @@ Tested on the host, 19 Dec:
   arguments, `slice path` with no slice).
 
 Not tested: anything needing the VM, and `up.sh start` itself, so the guard is
-never actually launched here. The end-to-end path is unrun, and `bpftool`'s
-output format (which `up.sh status` counts LSM programs by grepping) is
-unverified on this host because `bpftool` is not installed.
+never actually launched here. The end-to-end path is unrun. `bpftool`'s output
+format is still unverified here because `bpftool` is not installed, but nothing
+load-bearing depends on it any more: `up.sh status` reports health through its
+exit code, and the harness reads that instead of grepping the printed text.
 
 ## Integration points, both closed
 

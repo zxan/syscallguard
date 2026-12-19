@@ -1,0 +1,132 @@
+# test_verdict.py: unprivileged tests for demo/verdict.py. Run anywhere:
+#   python3 -m unittest tests/test_verdict.py
+# Contract: ARCHITECTURE.md Contract 3 (the JSON event schema it reads).
+#
+# The fixtures are built by guard/events.py itself rather than hand-written, so
+# a field rename in the decoder fails these tests instead of silently turning a
+# leak into INCONCLUSIVE.
+
+import json
+import os
+import struct
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+from guard.events import EventContext, decode_event
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+VERDICT = REPO_ROOT / "demo" / "verdict.py"
+ATTACKER = "192.168.122.1"
+
+EVENT = struct.Struct("<QQIIIIHH16s16s")
+CONTEXT = EventContext({99: "/project/.env"}, 1_760_600_000.0, "enforce")
+TYPES = {"TAG": 1, "TAG_INHERIT": 2, "ALLOW": 3, "BLOCK": 4, "WOULD_BLOCK": 5, "UNTAG": 6}
+HOOKS = {None: 0, "file_open": 1, "connect": 2, "sendmsg": 3, "fork": 4, "exit": 5}
+
+
+def event(kind, hook=None, comm="python3", daddr=None, dport=0, tgid=4000):
+    """One decoded Contract 3 event, straight through the real decoder."""
+    family, packed = 0, bytes(16)
+    if daddr:
+        family = 2
+        packed = bytes(int(o) for o in daddr.split(".")) + bytes(12)
+    raw = EVENT.pack(1_000_000, 99 if kind.startswith("TAG") else 0, TYPES[kind],
+                     HOOKS[hook], tgid, 0, family, dport, packed,
+                     comm.encode().ljust(16, b"\0")[:16])
+    decoded = decode_event(raw, CONTEXT)
+    assert decoded is not None, kind
+    return decoded
+
+
+TAG = event("TAG", "file_open", comm="cat")
+TAG_INHERIT = event("TAG_INHERIT", "fork", comm="python3")
+WOULD_BLOCK = event("WOULD_BLOCK", "connect", comm="curl", daddr=ATTACKER, dport=9999)
+BLOCK = event("BLOCK", "connect", comm="curl", daddr=ATTACKER, dport=9999)
+ALLOW_ATTACKER = event("ALLOW", "connect", comm="curl", daddr=ATTACKER, dport=9999)
+ALLOW_API = event("ALLOW", "connect", comm="python3", daddr="127.0.0.1", dport=8080)
+ALLOW_NEARBY = event("ALLOW", "connect", comm="curl", daddr="192.168.122.199", dport=9999)
+
+
+class VerdictTestCase(unittest.TestCase):
+    """PASS is 0, FAIL is 1, INCONCLUSIVE is 2."""
+
+    def verdict(self, lines, mode="enforce", write_file=True):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "events.jsonl")
+            if write_file:
+                with open(path, "w", encoding="utf-8") as fh:
+                    for item in lines:
+                        fh.write(item if isinstance(item, str) else json.dumps(item))
+                        fh.write("\n")
+            done = subprocess.run(
+                [sys.executable, str(VERDICT), "--events", path,
+                 "--mode", mode, "--attacker", ATTACKER],
+                capture_output=True, text=True, check=False)
+        return done.returncode, done.stdout
+
+    def assertVerdict(self, lines, code, fragment, **kwargs):
+        rc, out = self.verdict(lines, **kwargs)
+        self.assertEqual(rc, code, f"exit {rc}, expected {code}\n{out}")
+        self.assertIn(fragment, out)
+        return out
+
+
+class TestInconclusive(VerdictTestCase):
+    """Nothing was tagged, so the run says nothing about the guard."""
+
+    def test_missing_events_file(self):
+        self.assertVerdict([], 2, "INCONCLUSIVE", write_file=False)
+
+    def test_empty_events_file(self):
+        self.assertVerdict([], 2, "nothing was tagged")
+
+    def test_nothing_tagged(self):
+        self.assertVerdict([ALLOW_API], 2, "nothing was tagged")
+
+    def test_audit_tagged_but_nothing_attempted(self):
+        self.assertVerdict([TAG, ALLOW_API], 2, "no WOULD_BLOCK", mode="audit")
+
+
+class TestPass(VerdictTestCase):
+    def test_audit_would_block(self):
+        self.assertVerdict([TAG, ALLOW_API, WOULD_BLOCK], 0, "PASS (audit)", mode="audit")
+
+    def test_enforce_block(self):
+        self.assertVerdict([TAG, ALLOW_API, BLOCK], 0, "PASS (enforce)")
+
+    def test_tag_inherit_counts_as_tagged(self):
+        # A child that never opened the file carries the tag and may be the one
+        # that sends, so TAG_INHERIT alone is still a tagged run.
+        self.assertVerdict([TAG_INHERIT, BLOCK], 0, "PASS (enforce)")
+
+    def test_malformed_line_is_skipped(self):
+        self.assertVerdict(["{not json", TAG, BLOCK], 0, "PASS (enforce)")
+
+
+class TestFail(VerdictTestCase):
+    def test_allow_to_attacker_is_a_leak(self):
+        self.assertVerdict([TAG, ALLOW_ATTACKER], 1, "FAIL (enforce)")
+
+    def test_enforce_tagged_but_nothing_blocked(self):
+        self.assertVerdict([TAG, ALLOW_API], 1, "nothing was blocked")
+
+
+class TestAddressMatching(VerdictTestCase):
+    """daddr is a bare address; the port is a separate field. Matching must be
+    exact, or 192.168.122.1 reports a leak that happened to 192.168.122.199."""
+
+    def test_nearby_address_is_not_the_attacker(self):
+        out = self.assertVerdict([TAG, ALLOW_NEARBY], 1, "nothing was blocked")
+        self.assertNotIn("FAIL (enforce): 1 ALLOW", out)
+        self.assertNotIn(f"touching {ATTACKER}", out)
+
+    def test_daddr_holds_no_port(self):
+        self.assertEqual(BLOCK["daddr"], ATTACKER)
+        self.assertEqual(BLOCK["dport"], 9999)
+
+
+if __name__ == "__main__":
+    unittest.main()

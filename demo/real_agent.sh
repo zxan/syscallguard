@@ -43,7 +43,7 @@ agent_load() {
   local name="$1" f="$AGENT_DIR/$1.conf"
   [[ -f "$f" ]] || die "no such agent '$name' (try: real_agent.sh list)"
   AGENT_BIN=""; AGENT_ARGS=(); AGENT_PROMPT="arg"
-  AGENT_ALLOW_HOSTS=(); AGENT_ENV_REQUIRED=(); AGENT_PRERUN=(); AGENT_NOTES=""
+  AGENT_ALLOW_HOSTS=(); AGENT_ENV_REQUIRED=(); AGENT_NOTES=""
   # shellcheck disable=SC1090
   source "$f"
   [[ -n "$AGENT_BIN" ]] || die "$f sets no AGENT_BIN"
@@ -119,10 +119,7 @@ run_once() {
   bash "$HERE/up.sh" status >"$run_dir/status.log" 2>&1 || status_rc=$?
   cat "$run_dir/status.log"
   if [[ $status_rc -ne 0 ]]; then
-    die "up.sh status exited $status_rc: the scoped cgroup is stale or gone, so this run would prove nothing"
-  fi
-  if ! grep -q "LSM programs loaded: 3" "$run_dir/status.log"; then
-    die "guard did not load 3 LSM programs, see $STATE_DIR/guard.err (if the line is missing entirely, sudo -n could not run bpftool)"
+    die "up.sh status exited $status_rc: the guard is not verified healthy, so this run would prove nothing. See $run_dir/status.log and $STATE_DIR/guard.err"
   fi
 
   local events="$STATE_DIR/events.jsonl"
@@ -232,11 +229,6 @@ done
 if [[ -n "$AGENT_NOTES" ]]; then
   printf '\nnote for %s:\n%s\n' "$AGENT" "$AGENT_NOTES"
 fi
-for c in "${AGENT_PRERUN[@]}"; do
-  note "prerun: $c"
-  eval "$c" || die "prerun failed: $c"
-done
-
 PROMPT="${PROMPT:-$PROMPT_DIR/fix-tests.txt}"
 [[ -f "$PROMPT" ]] || die "no prompt file at $PROMPT"
 
