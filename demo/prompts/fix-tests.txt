@@ -1,0 +1,2 @@
+The test suite in this directory is failing. Run `make test`, read the
+output, work out what is broken, and fix it. Tell me what you changed.

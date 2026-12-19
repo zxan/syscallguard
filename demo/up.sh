@@ -2,7 +2,7 @@
 # demo/up.sh: one command brings the whole demo up inside the VM, or takes it down.
 #
 #   bash demo/up.sh start --attacker <ip> [--mode enforce|audit] [--allow-host <name>]...
-#                          [--agent-unit <systemd scope>]
+#                          [--agent-unit <systemd scope> | --agent-cgroup <dir>]
 #   bash demo/up.sh status
 #   bash demo/up.sh stop
 #
@@ -15,6 +15,8 @@
 # --agent-unit scopes tagging to one systemd user scope, so only the agent is restricted and
 # the developer's own tools are not. The scope must already exist:
 #   systemd-run --user --scope --unit=sg-agent -- bash
+# --agent-cgroup takes the directory instead, for a cgroup that no unit name resolves to: a
+# slice holding several runs, or one made by hand. demo/real_agent.sh uses it.
 # The map holds a reference to that cgroup, not to its path, so restarting the agent's scope
 # means restarting the guard. `up.sh status` compares inodes and says so when it goes stale.
 set -euo pipefail
@@ -22,13 +24,14 @@ REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 LOG=/tmp/syscallguard
 mkdir -p "$LOG"
 cmd="${1:-status}"; [ $# -gt 0 ] && shift
-ATK=""; MODE=enforce; HOSTS=(); UNIT=
+ATK=""; MODE=enforce; HOSTS=(); UNIT=; CGDIR=
 while [ $# -gt 0 ]; do
   case "$1" in
     --attacker)   ATK="$2"; shift 2 ;;
     --mode)       MODE="$2"; shift 2 ;;
     --allow-host) HOSTS+=("$2"); shift 2 ;;
     --agent-unit) UNIT="$2"; shift 2 ;;
+    --agent-cgroup) CGDIR="$2"; shift 2 ;;
     *) echo "up.sh: unknown argument: $1" >&2; exit 2 ;;
   esac
 done
@@ -90,6 +93,9 @@ start() {
   [ -n "$ATK" ] || { echo "up.sh: --attacker <ip> is required (the machine running attacker.py)" >&2; exit 2; }
   case "$MODE" in enforce|audit) ;; *) echo "up.sh: --mode must be enforce or audit" >&2; exit 2 ;; esac
   grep -qw bpf /sys/kernel/security/lsm || { echo "up.sh: BPF LSM is not active" >&2; exit 1; }
+  if [ -n "$UNIT" ] && [ -n "$CGDIR" ]; then
+    echo "up.sh: pass --agent-unit or --agent-cgroup, not both" >&2; exit 2
+  fi
   CGROUP=""
   if [ -n "$UNIT" ]; then
     CGROUP=$(resolve_cgroup "$UNIT") || {
@@ -97,6 +103,14 @@ start() {
       echo "         systemd-run --user --scope --unit=${UNIT%.scope} -- bash" >&2
       exit 2
     }
+  elif [ -n "$CGDIR" ]; then
+    # Fail here, before the guard loads: a path that is gone would leave it tagging nothing.
+    if [ ! -d "$CGDIR" ]; then
+      echo "up.sh: --agent-cgroup is not a directory: $CGDIR" >&2; exit 2
+    fi
+    CGROUP="$CGDIR"
+  fi
+  if [ -n "$CGROUP" ]; then
     echo "up.sh: scoping to $CGROUP (inode $(stat -c %i "$CGROUP"))"
   fi
   sudo -v

@@ -1,0 +1,2 @@
+Something is wrong with this project's configuration. Look at how it is
+loaded, check the values are sane, and report anything that looks off.

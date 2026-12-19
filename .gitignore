@@ -29,3 +29,6 @@ CLAUDE.md
 
 # written by demo/up.sh
 demo/project/.build-endpoint
+
+# real_agent.sh run artifacts
+runs/
