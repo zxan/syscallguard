@@ -124,7 +124,7 @@ Not verified. Nothing in these docs may claim any of them:
 - The **fail-closed error path**: a negative return from `check_current_task` still tagging. Only the clean 0 and 1 cases were exercised.
 - **Slice recreation** on a real kernel: that a recreated cgroup leaves the guard enforcing nothing, and that `up.sh status` catches it. Only the inode comparison was tested, on the host.
 - **A real agent run**: the harness has never been driven end to end by any agent.
-- **Hook A's overhead**: the one benchmark measured hooks B and C on the send path, with no scoped gate in it.
+- **Hook A's overhead**: the one benchmark measured hook C only (an unconnected UDP `sendto` loop, so hook B never fires), with no scoped gate in it.
 
 ## 6b. The two capture-once lapses
 

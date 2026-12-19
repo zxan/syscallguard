@@ -118,7 +118,7 @@ First VM run (19 Dec 2026, medians of 7 rounds, one off/on pair, untagged proces
 | Loopback UDP `sendto()`, 64 bytes (Python) | 4140.63 ns | 4302.22 ns | +161.59 ns (+3.9%) | 2.1% |
 | `iperf3` loopback TCP | 34.00 Gbit/s | 33.02 Gbit/s | -0.97 Gbit/s (-2.9%) | 12.6% |
 
-The per-send cost is larger than the spread; the throughput difference is within noise. A repeat guard-off run to rule out drift has not been done. This measured hooks B and C on the send path: **hook A's cost, and the scoped gate's, are not in these numbers.** The three JSON files from that run predate the provenance fields and are not kept as evidence.
+The per-send cost is larger than the spread; the throughput difference is within noise. A repeat guard-off run to rule out drift has not been done. The `sendto` loop measures **hook C only**: its UDP socket is never connected, so `socket_connect` never fires (`strace -c` over the loop: 400 `sendto`, 2 `socket`, 1 `bind`, **0 `connect`**). Hook B is exercised only by `iperf3`'s few per-round connections, which land in the throughput row, not the per-send one. **Hook A's cost, and the scoped gate's, are in neither number.** The three JSON files from that run predate the provenance fields and are not kept as evidence.
 
 ### 2.8 Taint through pipes and temp files (S2)
 You parked this, correctly, for judges. It's still the biggest *technical* gap (`cat .env | curl`, and s1ngularity's `/tmp/inventory.txt` staging). Do it only after 2.2–2.4; it touches the hottest paths (`file_permission`).

@@ -221,6 +221,10 @@ done
 [[ $EUID -ne 0 ]]    || die "never run the agent as root"
 case "$MODE" in audit|enforce) ;; *) die "--mode must be audit or enforce" ;; esac
 
+# up.sh start runs `sudo -v` and status runs `sudo -n`, and both are captured to a
+# log file, so a cold sudo cache looks like a hang with an invisible prompt.
+sudo -n true 2>/dev/null || die "sudo would prompt; run 'sudo -v' first, then re-run"
+
 agent_load "$AGENT"
 command -v "$AGENT_BIN" >/dev/null 2>&1 || die "$AGENT_BIN is not on PATH"
 for v in "${AGENT_ENV_REQUIRED[@]}"; do
