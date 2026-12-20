@@ -32,3 +32,11 @@ demo/project/.build-endpoint
 
 # real_agent.sh run artifacts
 runs/
+
+# Runtime output if a component is run from the repo root instead of through up.sh
+/events.jsonl
+/guard.err
+/bridge.err
+# bench_overhead.py run -o <name>.json (off.json, on.json, ...). policy/ and demo/ JSON
+# are not matched: this is anchored to the repo root.
+/*.json

@@ -32,6 +32,7 @@ class StatusScopeTest(unittest.TestCase):
         self.tmp = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
         self.log = os.path.join(self.tmp, "log")
+        self.scope_state = os.path.join(self.tmp, "scope.json")
         self.bin = os.path.join(self.tmp, "bin")
         self.cgroup = os.path.join(self.tmp, "sg-agent.slice")
         os.makedirs(self.log)
@@ -56,11 +57,11 @@ class StatusScopeTest(unittest.TestCase):
         os.chmod(path, 0o755)
 
     def _state(self, ino, watch_interval=2.0):
-        watch.write_scope_state(os.path.join(self.log, "scope.json"),
-                                self.cgroup, ino, watch_interval)
+        watch.write_scope_state(self.scope_state, self.cgroup, ino, watch_interval)
 
     def _status(self):
-        env = dict(os.environ, SG_LOG=self.log, PATH=self.bin + os.pathsep + os.environ["PATH"])
+        env = dict(os.environ, SG_LOG=self.log, SG_SCOPE_STATE=self.scope_state,
+                   PATH=self.bin + os.pathsep + os.environ["PATH"])
         p = subprocess.run(["bash", UP_SH, "status"], capture_output=True, text=True,
                            env=env, cwd=REPO, timeout=60)
         return p.returncode, p.stdout + p.stderr
@@ -141,7 +142,7 @@ class StatusScopeTest(unittest.TestCase):
         self.assertIn("already tagged are still", out)
 
     def test_malformed_state_is_reported_not_ignored(self):
-        with open(os.path.join(self.log, "scope.json"), "w") as f:
+        with open(self.scope_state, "w") as f:
             f.write("{not json")
         rc, out = self._status()
         self.assertEqual(rc, 1)
@@ -154,10 +155,37 @@ class StatusScopeTest(unittest.TestCase):
         self.assertNotIn("SCOPE", out)
         self.assertNotIn("  scope ", out)
 
+    def test_writer_does_not_follow_a_planted_symlink(self):
+        """The guard writes this as root, and a plain open() truncates the symlink's target.
+
+        The unprivileged user is the attacker this tool exists to contain, so a symlink
+        planted at the temp path must not become a root-owned write to wherever it points.
+        """
+        target = os.path.join(self.tmp, "precious")
+        with open(target, "w") as f:
+            f.write("ORIGINAL")
+        os.symlink(target, self.scope_state + ".tmp")
+
+        ino = os.stat(self.cgroup).st_ino
+        self._state(ino)                                  # must not write through the link
+        with open(target) as f:
+            self.assertEqual(f.read(), "ORIGINAL", "root wrote through the planted symlink")
+        self.assertFalse(os.path.islink(self.scope_state))
+        self.assertEqual(watch.read_scope_state(self.scope_state)["ino"], ino)
+
+    def test_writer_recovers_from_a_leftover_temp_file(self):
+        """A crash between open and replace must not wedge every later write."""
+        with open(self.scope_state + ".tmp", "w") as f:
+            f.write("half written")
+        ino = os.stat(self.cgroup).st_ino
+        self._state(ino)
+        self.assertEqual(watch.read_scope_state(self.scope_state)["ino"], ino)
+        self.assertFalse(os.path.exists(self.scope_state + ".tmp"))
+
     def test_published_state_round_trips(self):
         ino = os.stat(self.cgroup).st_ino
         self._state(ino, watch_interval=1.5)
-        with open(os.path.join(self.log, "scope.json")) as f:
+        with open(self.scope_state) as f:
             self.assertEqual(json.load(f),
                              {"cgroup": self.cgroup, "ino": ino, "watch_interval": 1.5})
 

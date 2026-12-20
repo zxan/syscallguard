@@ -29,6 +29,7 @@ Full rules, commands and known gaps: [AGENTS.md](AGENTS.md). Interfaces and desi
 | 22-24 Oct | Department round. **Outcome unrecorded in the repo.** |
 | 6 Dec | Repo cleanup: per-person docs, the PRD, the design brief and the shared change log removed (recoverable from git); stale merged branches deleted; this file written. No code behaviour changed. |
 | 18 Dec | Branch `feat/hook-c-and-10x` created: hook C, `demo/up.sh`, supply-chain scenario, real-agent kit, `sendtolie` mode, `learn_allowlist.py`, `docs/ROADMAP_10X.md`. |
+| 20 Dec | Scoped mode verified in the VM; both capture-once re-captures verified (`sed -i` for the file, slice recreation for the cgroup). The cgroup run exposed a false `SCOPE STALE` in `up.sh status`, fixed by Contract 3's `--scope-state`. |
 | 19 Dec | Hook C verified in the VM (kernel 7.2.10-200.fc44): three LSM programs attached; audit mode gave `WOULD_BLOCK hook=sendmsg`; enforce mode blocked `udp`, `preconnect`, `sendtolie`, `direct` and `supply` with nothing reaching the attacker; the untagged control connected; `attack_matrix.py` all PASS, zero XFAIL. |
 | 19 Dec | `feat/hook-c-and-10x` merged to `main` and deleted (tag `hook-c-verified`). `solo` retired (tag `solo-oct-freeze`). First overhead benchmark. Contract 2 clarified twice. |
 | 19 Dec | Scoped mode written (`sg_config.scoped`, `agent_cg`), the real-agent harness reviewed, and a standalone probe written for the cgroup helper. |
@@ -135,7 +136,9 @@ Not verified. Nothing in these docs may claim any of them:
 
 **The cgroup half is VM-verified (20 Dec, roadmap 2.10 step 3):** `agent cgroup re-captured: ... 14918 -> 15169`, and a `cat` inside the recreated slice tagged correctly. That run also found a second bug: `up.sh status` reported `SCOPE STALE` and exited 1 *after* the legitimate re-capture, because it compared the live inode against the one in the guard's startup log line. The guard now publishes the cgroup it currently holds to `--scope-state FILE` on every capture and re-capture, and status reads that (Contract 3).
 
-**The file half is still unverified in the VM** (roadmap 2.10 steps 1 and 2): the `.env` rename path has only host unit tests, because the map writes need root. That gap stays in `AGENTS.md` as open, and so does the rule against editing `demo/project/.env` while the guard runs.
+**The file half is VM-verified for `sed -i` only (20 Dec, roadmap 2.10 steps 1 and 2).** On `main` the lapse reproduced: inode 1532 -> 12480 after `sed -i`, and `cat` produced no `TAG`. On this branch the guard logged `protected file re-captured ... inode 12480 -> 12525`, `bpftool map dump name protected_inode` held only 12525, and `cat` tagged.
+
+**Still untested, and not covered by that run:** other save patterns — vim with `backupcopy=no`, delete-then-recreate, `mv` over the path — and the race window itself, which no run has tried to hit. `sed -i` is one rename shape; an editor that unlinks first, or writes through several intermediate inodes, has not been seen by this code. The softened rule in `AGENTS.md` stands: the guard now recovers from a save, but a save still leaves the file unprotected until the next poll, so do not edit `.env` while a run is being measured.
 
 A window stays open either way: between the rename and the map write the new file is unprotected. No event type was added, because that would be Contract 3 and is a separate decision.
 

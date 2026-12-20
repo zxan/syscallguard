@@ -60,10 +60,12 @@ Changing a contract means updating `ARCHITECTURE.md` **and** `guard/bpf/sg_commo
 - Never commit real secrets. `demo/project/.env` holds obviously fake values only.
 - `bridge/` and `dashboard/` must never import `bcc` or need root.
 - `guard.py` writes **only** JSON lines to stdout. All logs go to stderr.
-- Never edit `demo/project/.env` while the guard runs: an editor save can give it a new inode and
-  protection silently stops. Restart the pipeline if you do. (`fix/recapture-inodes` re-stats the
-  path and rewrites the map to close this, but that is **unverified in the VM**; until it passes
-  the steps in `docs/ROADMAP_10X.md` section 2.10, the rule stands.)
+- Avoid editing `demo/project/.env` while the guard runs, and never during a measured run. A save
+  that renames over the path gives it a new inode; the watcher re-captures it, but only on the
+  next poll, so the file is unprotected until then and anything that reads it in that window is
+  not tagged. Verified in the VM for `sed -i` (20 Dec); **other save patterns are untested** —
+  vim with `backupcopy=no`, delete-then-recreate, `mv` over the path. With `--watch-interval 0`
+  there is no re-capture at all and protection stops until the pipeline is restarted.
 - Restarting the guard means restarting the whole `guard.py | bridge.py` pipeline. The bridge cannot reattach.
 - Run the demo agent from a shell that has never opened `.env` (tags are inherited).
 - Kill `guard.py` to detach every hook instantly.
@@ -160,9 +162,10 @@ Known gaps. Do NOT claim to block these, and do NOT silently try to fix them out
 - `ptrace` into untagged processes
 - Root attackers
 - A process whose thread-group leader exits while worker threads keep running (tag removed early)
-- An editor that saves `.env` by rename gives it a new inode; the guard reads the inode once at
-  startup, so protection lapses until restart. A fix is written but unverified (roadmap 2.10);
-  even once it lands there is a window between the rename and the map write
+- A save that renames over `.env` gives it a new inode. The watcher re-captures it (VM-verified
+  20 Dec for `sed -i` only), but the window between the rename and the map write stays open and
+  cannot be closed from userspace. Other save patterns — vim `backupcopy=no`, delete-then-recreate,
+  `mv` over the path — are untested, and `--watch-interval 0` disables re-capture entirely
 - io_uring sends are **unverified**: claim neither that they are blocked nor that they get through
 - In scoped mode, anything the agent delegates to that lives outside its cgroup (a
   systemd-launched language server, `dockerd`, a user service) reads a protected file without

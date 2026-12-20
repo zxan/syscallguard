@@ -125,6 +125,17 @@ class Inotify:
             self.fd = None
 
 
+# The guard writes this as root, so the temp file is created with O_EXCL|O_NOFOLLOW: a
+# plain open(..., "w") follows a symlink planted at that path and truncates whatever it
+# points at. The agent this tool exists to contain runs as the unprivileged user, so that
+# is exactly the attacker who could plant one. O_EXCL alone already refuses a symlink;
+# O_NOFOLLOW states the intent. A leftover temp from a crash is unlinked first, which is
+# safe because unlink does not follow symlinks either. The directory itself must be
+# root-owned (up.sh puts it under /run, not under /tmp) so the final name cannot be
+# swapped between the write and the read.
+_TMP_FLAGS = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW
+
+
 def write_scope_state(path, cgroup, inode, watch_interval):
     """Publish the cgroup the guard holds RIGHT NOW, for `up.sh status` to compare against.
 
@@ -134,7 +145,12 @@ def write_scope_state(path, cgroup, inode, watch_interval):
     os.replace is atomic, so a reader never sees a half-written file.
     """
     tmp = f"{path}.tmp"
-    with open(tmp, "w") as f:
+    try:
+        os.unlink(tmp)
+    except FileNotFoundError:
+        pass
+    fd = os.open(tmp, _TMP_FLAGS, 0o644)
+    with os.fdopen(fd, "w") as f:
         json.dump({"cgroup": cgroup, "ino": inode, "watch_interval": watch_interval}, f)
         f.write("\n")
     os.replace(tmp, path)

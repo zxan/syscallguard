@@ -123,7 +123,7 @@ The per-send cost is larger than the spread; the throughput difference is within
 ### 2.8 Taint through pipes and temp files (S2)
 You parked this, correctly, for judges. It's still the biggest *technical* gap (`cat .env | curl`, and s1ngularity's `/tmp/inventory.txt` staging). Do it only after 2.2–2.4; it touches the hottest paths (`file_permission`).
 
-### 2.10 Re-capture the two captured-once objects (**cgroup half VM-verified 20 Dec; file half UNVERIFIED**)
+### 2.10 Re-capture the two captured-once objects (**both halves VM-verified 20 Dec; see the limits below**)
 
 Both lapses have one shape: the kernel holds an object, userspace holds a path, and the path
 outlives the object. `protected_inodes` holds `.env` by inode, so a rename over it (an editor
@@ -189,8 +189,16 @@ because it compared the live inode against the `scoped:` line in `guard.err`, wh
 makes stale. Fixed by `--scope-state`; `tests/test_status.py` is the regression test and is red
 against the old logic. Re-run step 3 to confirm the exit code on the real thing.
 
-Step 1 and step 2 (the `.env` rename) have **not** been run. Until they pass, nothing may claim
-the file half is closed.
+**Steps 1 and 2 passed on 20 Dec** (kernel 7.2.10-200.fc44). On `main`: inode 1532 -> 12480 after
+`sed -i`, and `cat` produced no `TAG` — the lapse reproduced. On this branch: `protected file
+re-captured ... inode 12480 -> 12525`, `bpftool map dump name protected_inode` held only 12525,
+and `cat` tagged.
+
+**What that does not cover.** `sed -i` is one rename shape. Untested: vim with `backupcopy=no`,
+delete-then-recreate, `mv` over the path, and anything that writes through several intermediate
+inodes. The race window itself is also untested — no run has tried to read `.env` between the
+rename and the map write. Worth adding as step 5 if the file half ever needs to be claimed more
+broadly than "survives `sed -i`".
 
 ### 2.9 A short paper
 "Kernel-enforced read-to-send policy for LLM coding agents." Evaluation: N attack scenarios (scripted modes + supply-chain + README injection) × 3 agents × {no guard, audit, enforce}, plus overhead. You already have most of the harness (`attack_matrix.py`). A workshop paper is realistic by the end of next semester and fits your research-group track.

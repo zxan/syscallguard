@@ -29,6 +29,10 @@ set -euo pipefail
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 LOG=${SG_LOG:-/tmp/syscallguard}   # overridable so tests can drive `status` against a fixture
 mkdir -p "$LOG"
+# NOT under $LOG: that directory is created by the invoking user, and the guard writes the
+# state file as root. A root write into a user-writable directory is a symlink-planting
+# target, and the untrusted agent runs as that user. /run is root-owned, mode 755.
+SCOPE_STATE=${SG_SCOPE_STATE:-/run/syscallguard/scope.json}
 cmd="${1:-status}"; [ $# -gt 0 ] && shift
 ATK=""; MODE=enforce; HOSTS=(); UNIT=; CGDIR=
 while [ $# -gt 0 ]; do
@@ -54,6 +58,9 @@ resolve_cgroup() {
 }
 
 stop() {
+  # start calls this first, so a state file from an earlier run never outlives it, including
+  # after a failed BPF load where the guard exits before publishing anything.
+  sudo -n rm -f "$SCOPE_STATE" "$SCOPE_STATE.tmp" 2>/dev/null || true
   sudo -n pkill -f "guard/guard.py" 2>/dev/null || true
   pkill -f "bridge/bridge.py" 2>/dev/null || true
   pkill -f "demo/internal_api.py" 2>/dev/null || true
@@ -89,13 +96,13 @@ status() {
   # publishes to scope.json on every capture and re-capture. The old version read the startup
   # line out of guard.err, so a legitimate re-capture reported a false STALE and exited 1.
   local held path ino watch interval now
-  if [ -f "$LOG/scope.json" ] && pgrep -f guard/guard.py >/dev/null; then
+  if [ -f "$SCOPE_STATE" ] && pgrep -f guard/guard.py >/dev/null; then
     held=$(python3 -c 'import json,sys
 d = json.load(open(sys.argv[1]))
 w = d.get("watch_interval", 0)
-print(d["ino"], "on" if w > 0 else "off", w, d["cgroup"], sep="\t")' "$LOG/scope.json" 2>/dev/null) || held=""
+print(d["ino"], "on" if w > 0 else "off", w, d["cgroup"], sep="\t")' "$SCOPE_STATE" 2>/dev/null) || held=""
     if [ -z "$held" ]; then
-      echo "  SCOPE UNKNOWN: $LOG/scope.json is unreadable or malformed." >&2
+      echo "  SCOPE UNKNOWN: $SCOPE_STATE is unreadable or malformed." >&2
       echo "                 Cannot tell which cgroup the guard holds." >&2
       rc=1
     else
@@ -195,7 +202,8 @@ start() {
 
   nohup python3 "$REPO/demo/internal_api.py" > "$LOG/internal_api.log" 2>&1 &
   : > "$LOG/guard.err"
-  SCOPE_ARG="--scope-state '$LOG/scope.json'"
+  sudo -n mkdir -p "$(dirname "$SCOPE_STATE")"   # root-owned, so only root can write in it
+  SCOPE_ARG="--scope-state '$SCOPE_STATE'"
   [ -n "$CGROUP" ] && SCOPE_ARG="$SCOPE_ARG --agent-cgroup '$CGROUP'"
   nohup bash -c "sudo -n python3 -B '$REPO/guard/guard.py' -p '$POL' --mode '$MODE' $SCOPE_ARG 2>>'$LOG/guard.err' | tee -a '$LOG/events.jsonl' \
     | python3 '$REPO/bridge/bridge.py' --host 0.0.0.0 --port 8765 2>>'$LOG/bridge.err'" >/dev/null 2>&1 &
