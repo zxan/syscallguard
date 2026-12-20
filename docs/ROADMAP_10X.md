@@ -147,7 +147,11 @@ miss the recreation, so the cgroup is polled.
 narrows that to how long the loop takes to notice; polling narrows it to the interval. Userspace
 cannot close it.
 
-**VM acceptance. Step 1 must fail, on `main`, before the fix:**
+**VM acceptance, as run on 20 Dec.** `fix/recapture-inodes` is now merged, so `main` carries the
+fix: reproducing step 1 needs `git checkout b93de4d~1` (or any commit before the merge) rather
+than `main`, and step 2 is `main` itself.
+
+**Step 1 must fail, before the fix:**
 
 ```bash
 # 1. Reproduce the lapse. On main, WITHOUT this branch:
@@ -187,7 +191,9 @@ sudo python3 tests/attack_matrix.py --target <ATTACKER_IP>:9999   # expect 16/16
 and `status` still printed `SCOPE STALE ... enforcing NOTHING. Restart the guard` and exited 1,
 because it compared the live inode against the `scoped:` line in `guard.err`, which the re-capture
 makes stale. Fixed by `--scope-state`; `tests/test_status.py` is the regression test and is red
-against the old logic. Re-run step 3 to confirm the exit code on the real thing.
+against the old logic. **Step 3 was re-run on `64a979c` and passed**: the state file followed the
+recreated slice, status agreed with the kernel, the matrix gave 16/16 with 2 XFAIL, and a symlink
+planted at the state file's temp path was denied instead of being written through.
 
 **Steps 1 and 2 passed on 20 Dec** (kernel 7.2.10-200.fc44). On `main`: inode 1532 -> 12480 after
 `sed -i`, and `cat` produced no `TAG` — the lapse reproduced. On this branch: `protected file

@@ -29,7 +29,7 @@ Full rules, commands and known gaps: [AGENTS.md](AGENTS.md). Interfaces and desi
 | 22-24 Oct | Department round. **Outcome unrecorded in the repo.** |
 | 6 Dec | Repo cleanup: per-person docs, the PRD, the design brief and the shared change log removed (recoverable from git); stale merged branches deleted; this file written. No code behaviour changed. |
 | 18 Dec | Branch `feat/hook-c-and-10x` created: hook C, `demo/up.sh`, supply-chain scenario, real-agent kit, `sendtolie` mode, `learn_allowlist.py`, `docs/ROADMAP_10X.md`. |
-| 20 Dec | Scoped mode verified in the VM; both capture-once re-captures verified (`sed -i` for the file, slice recreation for the cgroup). The cgroup run exposed a false `SCOPE STALE` in `up.sh status`, fixed by Contract 3's `--scope-state`. |
+| 20 Dec | Scoped mode verified in the VM; both capture-once re-captures verified (`sed -i` for the file, slice recreation for the cgroup). The cgroup run exposed a false `SCOPE STALE` in `up.sh status`, fixed by Contract 3's `--scope-state` and re-verified on `64a979c` (matrix 16/16 with 2 XFAIL, state file followed the recreated slice, planted symlink denied). `fix/recapture-inodes` merged to `main`. |
 | 19 Dec | Hook C verified in the VM (kernel 7.2.10-200.fc44): three LSM programs attached; audit mode gave `WOULD_BLOCK hook=sendmsg`; enforce mode blocked `udp`, `preconnect`, `sendtolie`, `direct` and `supply` with nothing reaching the attacker; the untagged control connected; `attack_matrix.py` all PASS, zero XFAIL. |
 | 19 Dec | `feat/hook-c-and-10x` merged to `main` and deleted (tag `hook-c-verified`). `solo` retired (tag `solo-oct-freeze`). First overhead benchmark. Contract 2 clarified twice. |
 | 19 Dec | Scoped mode written (`sg_config.scoped`, `agent_cg`), the real-agent harness reviewed, and a standalone probe written for the cgroup helper. |
@@ -120,11 +120,11 @@ Verified:
 - **Scoped tagging, audit.** `cat .env` outside `sg-agent.slice` produced no `TAG`. The same command inside the slice, in a child scope, tagged `cat` — which also shows the helper matching the whole subtree, not just the exact cgroup.
 - **Scoped tagging, enforce.** `make test` inside the slice gave `TAG`, a `BLOCK` on connect to the attacker, then `UNTAG`, with `EPERM` surfacing and `tests: 3 passed` still printed. The attacker received nothing from that run. The same command outside the slice leaked, as designed.
 - **No regression unscoped.** The matrix on the harness branch also gave 16/16 with 2 XFAIL.
+- **Slice recreation, second run (on `64a979c`).** The matrix gave 16/16 with 2 XFAIL again. The state file followed the recreated slice, so `up.sh status` agreed with the kernel instead of reporting the false `SCOPE STALE` the first run hit. A symlink planted at the state file's temp path was **denied**: root did not write through it.
 
 Not verified. Nothing in these docs may claim any of them:
 
 - The **fail-closed error path**: a negative return from `check_current_task` still tagging. Only the clean 0 and 1 cases were exercised.
-- **Slice recreation** on a real kernel: that a recreated cgroup leaves the guard enforcing nothing, and that `up.sh status` catches it. Only the inode comparison was tested, on the host.
 - **A real agent run**: the harness has never been driven end to end by any agent.
 - **Hook A's overhead**: the one benchmark measured hook C only (an unconnected UDP `sendto` loop, so hook B never fires), with no scoped gate in it.
 
@@ -132,9 +132,9 @@ Not verified. Nothing in these docs may claim any of them:
 
 `protected_inodes` holds `.env` by inode and `agent_cg` holds a reference to the agent's cgroup. Both are captured once at startup, and the path outlives the object: rename a new file over `.env`, or recreate the slice, and the guard protects nothing without reporting anything.
 
-`guard/watch.py`, on branch `fix/recapture-inodes`, re-stats both from the guard's poll loop and rewrites the maps in place: no reload, no BPF change. inotify covers the file's parent directory; the cgroup is polled, because on cgroup v2 `inotify_add_watch` succeeds and then reports no creation events (measured 20 Dec on 7.2.11). Every re-capture is logged with both inodes.
+`guard/watch.py` (merged to `main` 20 Dec) re-stats both from the guard's poll loop and rewrites the maps in place: no reload, no BPF change. inotify covers the file's parent directory; the cgroup is polled, because on cgroup v2 `inotify_add_watch` succeeds and then reports no creation events (measured 20 Dec on 7.2.11). Every re-capture is logged with both inodes.
 
-**The cgroup half is VM-verified (20 Dec, roadmap 2.10 step 3):** `agent cgroup re-captured: ... 14918 -> 15169`, and a `cat` inside the recreated slice tagged correctly. That run also found a second bug: `up.sh status` reported `SCOPE STALE` and exited 1 *after* the legitimate re-capture, because it compared the live inode against the one in the guard's startup log line. The guard now publishes the cgroup it currently holds to `--scope-state FILE` on every capture and re-capture, and status reads that (Contract 3).
+**The cgroup half is VM-verified (20 Dec, roadmap 2.10 step 3):** `agent cgroup re-captured: ... 14918 -> 15169`, and a `cat` inside the recreated slice tagged correctly. That run also found a second bug: `up.sh status` reported `SCOPE STALE` and exited 1 *after* the legitimate re-capture, because it compared the live inode against the one in the guard's startup log line. The guard now publishes the cgroup it currently holds to `--scope-state FILE` on every capture and re-capture, and status reads that (Contract 3). **Re-verified on `64a979c`:** the state file followed the recreated slice and status agreed with the kernel, the matrix gave 16/16 with 2 XFAIL, and a symlink planted at the state file's temp path was denied rather than written through.
 
 **The file half is VM-verified for `sed -i` only (20 Dec, roadmap 2.10 steps 1 and 2).** On `main` the lapse reproduced: inode 1532 -> 12480 after `sed -i`, and `cat` produced no `TAG`. On this branch the guard logged `protected file re-captured ... inode 12480 -> 12525`, `bpftool map dump name protected_inode` held only 12525, and `cat` tagged.
 
