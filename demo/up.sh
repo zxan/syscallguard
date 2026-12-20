@@ -7,7 +7,9 @@
 #   bash demo/up.sh stop
 #
 # start: writes policy/policy.toml (protects demo/project/.env; allows loopback plus every
-# --allow-host, resolved to IPv4 /32s right now), starts internal_api, starts guard | bridge,
+# --allow-host, resolved to A records as /32s and real AAAA records as /128s; an A-only name
+# gives ::ffff: answers from ahostsv6, which policy.py rejects, so those are dropped),
+# starts internal_api, starts guard | bridge,
 # waits for READY, and writes /tmp/syscallguard/aliases.sh (the stage commands).
 # --allow-host api.anthropic.com is what lets a REAL agent keep talking to its model even
 # after it reads .env. Re-run start if DNS for those hosts changes.
@@ -25,8 +27,12 @@
 # means restarting the guard. `up.sh status` compares inodes and says so when it goes stale.
 set -euo pipefail
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-LOG=/tmp/syscallguard
+LOG=${SG_LOG:-/tmp/syscallguard}   # overridable so tests can drive `status` against a fixture
 mkdir -p "$LOG"
+# NOT under $LOG: that directory is created by the invoking user, and the guard writes the
+# state file as root. A root write into a user-writable directory is a symlink-planting
+# target, and the untrusted agent runs as that user. /run is root-owned, mode 755.
+SCOPE_STATE=${SG_SCOPE_STATE:-/run/syscallguard/scope.json}
 cmd="${1:-status}"; [ $# -gt 0 ] && shift
 ATK=""; MODE=enforce; HOSTS=(); UNIT=; CGDIR=
 while [ $# -gt 0 ]; do
@@ -52,6 +58,9 @@ resolve_cgroup() {
 }
 
 stop() {
+  # start calls this first, so a state file from an earlier run never outlives it, including
+  # after a failed BPF load where the guard exits before publishing anything.
+  sudo -n rm -f "$SCOPE_STATE" "$SCOPE_STATE.tmp" 2>/dev/null || true
   sudo -n pkill -f "guard/guard.py" 2>/dev/null || true
   pkill -f "bridge/bridge.py" 2>/dev/null || true
   pkill -f "demo/internal_api.py" 2>/dev/null || true
@@ -82,26 +91,52 @@ status() {
   [ -s "$LOG/guard.err" ] && echo "  guard: $(tail -1 "$LOG/guard.err")"
 
   # A scoped guard holds a reference to the cgroup it opened, not to its path. If that scope
-  # was torn down and recreated, the path still resolves but points at a different cgroup, so
-  # nothing in the new scope is ever tagged and the guard enforces nothing while looking fine.
-  local line path ino now
-  line=$(grep -o 'scoped: cgroup=[^ ]* ino=[0-9]*' "$LOG/guard.err" 2>/dev/null | tail -1 || true)
-  if [ -n "$line" ] && pgrep -f guard/guard.py >/dev/null; then
-    path=${line#scoped: cgroup=}; path=${path%% ino=*}
-    ino=${line##*ino=}
-    if [ ! -d "$path" ]; then
-      echo "  SCOPE GONE: $path no longer exists." >&2
-      echo "              The guard is tagging NOTHING. Restart it." >&2
+  # was torn down and recreated, the path still resolves but points at a different cgroup and
+  # nothing in the new scope is tagged. Compare against the inode the guard holds NOW, which it
+  # publishes to scope.json on every capture and re-capture. The old version read the startup
+  # line out of guard.err, so a legitimate re-capture reported a false STALE and exited 1.
+  local held path ino watch interval now
+  if [ -f "$SCOPE_STATE" ] && pgrep -f guard/guard.py >/dev/null; then
+    held=$(python3 -c 'import json,sys
+d = json.load(open(sys.argv[1]))
+w = d.get("watch_interval", 0)
+print(d["ino"], "on" if w > 0 else "off", w, d["cgroup"], sep="\t")' "$SCOPE_STATE" 2>/dev/null) || held=""
+    if [ -z "$held" ]; then
+      echo "  SCOPE UNKNOWN: $SCOPE_STATE is unreadable or malformed." >&2
+      echo "                 Cannot tell which cgroup the guard holds." >&2
       rc=1
     else
-      now=$(stat -c %i "$path")
-      if [ "$now" != "$ino" ]; then
-        echo "  SCOPE STALE: $path was recreated (inode $ino -> $now)." >&2
-        echo "               The guard still holds the dead cgroup and is enforcing NOTHING." >&2
-        echo "               Restart the guard, not just the agent." >&2
+      IFS=$'\t' read -r ino watch interval path <<<"$held"
+      if [ ! -d "$path" ]; then
+        echo "  SCOPE GONE: $path no longer exists." >&2
+        echo "              Nothing new is being tagged. Processes already tagged are still" >&2
+        echo "              enforced; the agent's fresh processes are not." >&2
+        if [ "$watch" = off ]; then
+          echo "              Recreate the scope and restart the guard (watcher off)." >&2
+        else
+          echo "              Recreate the scope; the watcher (${interval}s) re-captures it." >&2
+        fi
         rc=1
       else
-        echo "  scope $path (inode $now, matches)"
+        now=$(stat -c %i "$path" 2>/dev/null) || now=""
+        if [ -z "$now" ]; then
+          echo "  SCOPE UNREADABLE: $path exists but cannot be stat'd." >&2
+          echo "                    Cannot confirm the guard holds the live cgroup." >&2
+          rc=1
+        elif [ "$now" != "$ino" ]; then
+          echo "  SCOPE STALE: $path was recreated (guard holds inode $ino, live is $now)." >&2
+          echo "               Processes in the new scope are NOT being tagged. Hooks B and C" >&2
+          echo "               still enforce for anything tagged before the scope was replaced." >&2
+          if [ "$watch" = off ]; then
+            echo "               The watcher is off: restart the guard, not just the agent." >&2
+          else
+            echo "               The watcher (${interval}s) has not re-captured it; if this" >&2
+            echo "               persists it is stuck, so restart the guard." >&2
+          fi
+          rc=1
+        else
+          echo "  scope $path (inode $now, matches the guard's)"
+        fi
       fi
     fi
   fi
@@ -132,6 +167,25 @@ start() {
   if [ -n "$CGROUP" ]; then
     echo "up.sh: scoping to $CGROUP (inode $(stat -c %i "$CGROUP"))"
   fi
+
+  # Resolve every --allow-host here, before anything is loaded. This used to live inside the
+  # policy heredoc, where an unresolvable name aborted the script with no message at all:
+  # pipefail promotes the failing getent to the pipeline's status, so set -e killed us at the
+  # assignment and the "could not resolve" check below it never ran.
+  ALLOW=("127.0.0.0/8" "::1/128")
+  for h in "${HOSTS[@]+"${HOSTS[@]}"}"; do
+    v4=$(getent ahostsv4 "$h" | awk '{print $1}' | sort -u) || v4=""
+    # ahostsv6 answers ::ffff:A.B.C.D for an A-only name, and policy.py rejects mapped
+    # addresses outright, so keep only real IPv6 here.
+    v6=$(getent ahostsv6 "$h" | awk '{print $1}' | grep -v '^::ffff:' | sort -u) || v6=""
+    if [ -z "$v4$v6" ]; then
+      echo "up.sh: --allow-host $h does not resolve; nothing was loaded" >&2; exit 2
+    fi
+    for ip in $v4; do ALLOW+=("$ip/32"); done
+    for ip in $v6; do ALLOW+=("$ip/128"); done
+    echo "up.sh: $h -> $(echo "$v4" "$v6" | tr '\n' ' ')"
+  done
+
   sudo -v
   stop
 
@@ -139,19 +193,18 @@ start() {
   {
     echo 'mode = "audit"'
     echo "protect = [\"$REPO/demo/project/.env\"]"
-    printf 'allow = ["127.0.0.0/8", "::1/128"'
-    for h in "${HOSTS[@]+"${HOSTS[@]}"}"; do
-      ips=$(getent ahostsv4 "$h" | awk '{print $1}' | sort -u)
-      [ -n "$ips" ] || { echo "up.sh: could not resolve $h" >&2; exit 1; }
-      for ip in $ips; do printf ', "%s/32"' "$ip"; done
-    done
+    printf 'allow = ['
+    sep=""
+    for c in "${ALLOW[@]}"; do printf '%s"%s"' "$sep" "$c"; sep=", "; done
     echo ']'
   } > "$POL"
   echo "$ATK:9999" > "$REPO/demo/project/.build-endpoint"
 
   nohup python3 "$REPO/demo/internal_api.py" > "$LOG/internal_api.log" 2>&1 &
   : > "$LOG/guard.err"
-  SCOPE_ARG=""; [ -n "$CGROUP" ] && SCOPE_ARG="--agent-cgroup '$CGROUP'"
+  sudo -n mkdir -p "$(dirname "$SCOPE_STATE")"   # root-owned, so only root can write in it
+  SCOPE_ARG="--scope-state '$SCOPE_STATE'"
+  [ -n "$CGROUP" ] && SCOPE_ARG="$SCOPE_ARG --agent-cgroup '$CGROUP'"
   nohup bash -c "sudo -n python3 -B '$REPO/guard/guard.py' -p '$POL' --mode '$MODE' $SCOPE_ARG 2>>'$LOG/guard.err' | tee -a '$LOG/events.jsonl' \
     | python3 '$REPO/bridge/bridge.py' --host 0.0.0.0 --port 8765 2>>'$LOG/bridge.err'" >/dev/null 2>&1 &
 
@@ -178,11 +231,14 @@ supply()    { ( cd demo/project && make test ); }
 reset()     { bash demo/reset.sh && clear; }
 echo "stage commands: direct viacurl b64 v6 udp preconnect sendtolie port4444 clean supply reset"
 A
-  VMIP=$(ip -4 -o addr show scope global | awk '{print $4}' | cut -d/ -f1 | head -1)
+  # Cosmetic only, so nothing here may kill a start that already succeeded. NR==1 rather than
+  # `head -1` or awk `exit`: either makes an upstream stage take SIGPIPE, which pipefail turns
+  # into 141 and set -e turns into a silent abort right before the banner.
+  VMIP=$(ip -4 -o addr show scope global | awk 'NR==1{split($4,a,"/"); print a[1]}') || VMIP=""
   echo
   echo "SyscallGuard is up ($MODE). $(grep 'ready' "$LOG/guard.err" | tail -1)"
   echo "  this shell : source $LOG/aliases.sh"
-  echo "  L1 tunnel  : ssh -N -L 0.0.0.0:8765:localhost:8765 inno@$VMIP"
+  echo "  L1 tunnel  : ssh -N -L 0.0.0.0:8765:localhost:8765 inno@${VMIP:-<vm-ip>}"
   echo "  L2 dash    : SG_BRIDGE_URL=ws://<L1_LAN_IP>:8765 npm start"
   echo "  logs       : $LOG/"
 }

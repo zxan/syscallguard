@@ -26,13 +26,16 @@ CONTEXT.md         history, current state, roadmap (hand this to a new agent)
 ARCHITECTURE.md    the four contracts, hooks, design decisions, known gaps
 docs/              ROADMAP_10X.md, TROUBLESHOOTING.md, solo-notes.md, presentation/ (runbook, demo-day, solo run sheet, judge Q&A)
 policy/            policy.example.toml (copy to policy.toml, which is gitignored)
-guard/             guard.py (loader), policy.py (Contract 2), events.py (decoder)
+guard/             guard.py (loader), policy.py (Contract 2), events.py (decoder),
+                   watch.py (re-capture renamed files and recreated cgroups; publishes
+                   the cgroup the guard currently holds for `up.sh status`)
 guard/bpf/         sg_common.h (Contract 1), syscallguard.bpf.c (hooks)
 bridge/            bridge.py: stdin JSON lines -> WebSocket, with SNAPSHOT and --fake
 dashboard/         Electron + React + Vite + TypeScript app (own README, docs/)
 demo/              agent.py, internal_api.py, attacker.py, reset.sh, up.sh, solo-policy.toml, REAL_AGENT.md, project/ (fake .env)
-tests/             test_policy.py, test_events.py, test_bridge.py, test_verdict.py (unprivileged);
-                   attack_matrix.py (root, VM)
+tests/             test_policy.py, test_events.py, test_bridge.py, test_verdict.py, test_watch.py,
+                   test_status.py
+                   (unprivileged); attack_matrix.py (root, VM)
 scripts/           check_env.sh, lsm_smoke_test.py, learn_allowlist.py, bench_overhead.py,
                    probe_cgroup_helper.py
 ```
@@ -57,7 +60,12 @@ Changing a contract means updating `ARCHITECTURE.md` **and** `guard/bpf/sg_commo
 - Never commit real secrets. `demo/project/.env` holds obviously fake values only.
 - `bridge/` and `dashboard/` must never import `bcc` or need root.
 - `guard.py` writes **only** JSON lines to stdout. All logs go to stderr.
-- Never edit `demo/project/.env` while the guard runs: an editor save can give it a new inode and protection silently stops. Restart the pipeline if you do.
+- Avoid editing `demo/project/.env` while the guard runs, and never during a measured run. A save
+  that renames over the path gives it a new inode; the watcher re-captures it, but only on the
+  next poll, so the file is unprotected until then and anything that reads it in that window is
+  not tagged. Verified in the VM for `sed -i` (20 Dec); **other save patterns are untested** —
+  vim with `backupcopy=no`, delete-then-recreate, `mv` over the path. With `--watch-interval 0`
+  there is no re-capture at all and protection stops until the pipeline is restarted.
 - Restarting the guard means restarting the whole `guard.py | bridge.py` pipeline. The bridge cannot reattach.
 - Run the demo agent from a shell that has never opened `.env` (tags are inherited).
 - Kill `guard.py` to detach every hook instantly.
@@ -71,17 +79,19 @@ sudo python3 scripts/lsm_smoke_test.py
 sudo python3 scripts/probe_cgroup_helper.py   # can an LSM program call bpf_current_task_under_cgroup?
 
 # Guard + bridge (VM)
-sudo python3 guard/guard.py -p policy/policy.toml [--mode audit|enforce] [--debug] \
+sudo python3 guard/guard.py -p policy/policy.toml [--mode audit|enforce] [--watch-interval SECS] [--debug] \
   | python3 bridge/bridge.py --host 0.0.0.0 --port 8765
 
 # Scoped to one agent: only processes in that cgroup are tagged, so your own
-# tools keep working. ORDER MATTERS: the scope must exist before the guard starts,
-# and the guard must be restarted whenever the agent's scope restarts.
+# tools keep working. ORDER MATTERS: the scope must exist before the guard starts.
+# The watcher re-captures a recreated scope within --watch-interval; with the watcher
+# off (0) the guard must be restarted whenever the agent's scope restarts.
 systemd-run --user --scope --unit=sg-agent -- bash   # terminal 1: the agent's shell
 bash demo/up.sh start --attacker <ip> --agent-unit sg-agent   # terminal 2, resolves the path
-bash demo/up.sh status      # warns loudly if that scope was recreated under the guard
-# Then run the agent in terminal 1's shell. Tagging in and out of the cgroup is
-# VM-verified (20 Dec); the stale-scope and error paths are not. See CONTEXT.md 6a.
+bash demo/up.sh status      # exit 0 only if the guard holds the LIVE cgroup
+# Then run the agent in terminal 1's shell. Tagging in and out of the cgroup, and
+# re-capture of a recreated scope, are VM-verified (20 Dec); the error paths are
+# not. See CONTEXT.md 6a and 6b.
 # Without up.sh: sudo python3 guard/guard.py -p policy/policy.toml --agent-cgroup <dir>
 
 # Bridge without a kernel (any OS)
@@ -101,7 +111,7 @@ python3 demo/agent.py --mode direct|curl|b64|ipv6|udp|preconnect|sendtolie --env
 demo/reset.sh
 
 # Tests
-python3 -m unittest tests/test_policy.py tests/test_events.py tests/test_bridge.py tests/test_verdict.py  # unprivileged, anywhere
+python3 -m unittest discover -s tests -p 'test_*.py'   # unprivileged, anywhere
 sudo python3 tests/attack_matrix.py --target 192.168.122.1:9999 # VM only
 
 # Overhead on untagged processes (VM, unprivileged; fresh shell)
@@ -152,13 +162,18 @@ Known gaps. Do NOT claim to block these, and do NOT silently try to fix them out
 - `ptrace` into untagged processes
 - Root attackers
 - A process whose thread-group leader exits while worker threads keep running (tag removed early)
-- An editor that saves `.env` by rename gives it a new inode; the guard reads the inode once at startup, so protection lapses until restart
+- A save that renames over `.env` gives it a new inode. The watcher re-captures it (VM-verified
+  20 Dec for `sed -i` only), but the window between the rename and the map write stays open and
+  cannot be closed from userspace. Other save patterns — vim `backupcopy=no`, delete-then-recreate,
+  `mv` over the path — are untested, and `--watch-interval 0` disables re-capture entirely
 - io_uring sends are **unverified**: claim neither that they are blocked nor that they get through
 - In scoped mode, anything the agent delegates to that lives outside its cgroup (a
   systemd-launched language server, `dockerd`, a user service) reads a protected file without
   being tagged. Scoping buys the false-positive fix at this cost
-- In scoped mode, the guard holds a reference to the cgroup it opened at startup, not to its
-  path. If the agent's scope is torn down and recreated, the guard enforces nothing until it
-  is restarted. `up.sh status` reports it; nothing in the kernel does
+- In scoped mode, the guard holds a reference to the cgroup it opened, not to its path. A
+  recreated scope is re-captured by the watcher (VM-verified 20 Dec), but only on the next
+  poll: until then nothing in the new scope is tagged. With `--watch-interval 0` it is never
+  re-captured and the guard must be restarted. Nothing in the kernel reports either state;
+  `up.sh status` does, by comparing against the inode the guard publishes
 
 A side effect, not a gap: a tagged process that resolves names through anything other than the `127.0.0.53` stub has its DNS blocked.

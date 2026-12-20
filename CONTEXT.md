@@ -29,6 +29,7 @@ Full rules, commands and known gaps: [AGENTS.md](AGENTS.md). Interfaces and desi
 | 22-24 Oct | Department round. **Outcome unrecorded in the repo.** |
 | 6 Dec | Repo cleanup: per-person docs, the PRD, the design brief and the shared change log removed (recoverable from git); stale merged branches deleted; this file written. No code behaviour changed. |
 | 18 Dec | Branch `feat/hook-c-and-10x` created: hook C, `demo/up.sh`, supply-chain scenario, real-agent kit, `sendtolie` mode, `learn_allowlist.py`, `docs/ROADMAP_10X.md`. |
+| 20 Dec | Scoped mode verified in the VM; both capture-once re-captures verified (`sed -i` for the file, slice recreation for the cgroup). The cgroup run exposed a false `SCOPE STALE` in `up.sh status`, fixed by Contract 3's `--scope-state`. |
 | 19 Dec | Hook C verified in the VM (kernel 7.2.10-200.fc44): three LSM programs attached; audit mode gave `WOULD_BLOCK hook=sendmsg`; enforce mode blocked `udp`, `preconnect`, `sendtolie`, `direct` and `supply` with nothing reaching the attacker; the untagged control connected; `attack_matrix.py` all PASS, zero XFAIL. |
 | 19 Dec | `feat/hook-c-and-10x` merged to `main` and deleted (tag `hook-c-verified`). `solo` retired (tag `solo-oct-freeze`). First overhead benchmark. Contract 2 clarified twice. |
 | 19 Dec | Scoped mode written (`sg_config.scoped`, `agent_cg`), the real-agent harness reviewed, and a standalone probe written for the cgroup helper. |
@@ -38,12 +39,12 @@ The original per-person files (milestones, work logs, prompts), `docs/PRD.md`, `
 
 ## 3. Current state
 
-Unprivileged tests, 19 Dec: `python3 -m unittest tests/test_policy.py tests/test_events.py tests/test_bridge.py tests/test_verdict.py` runs 63 tests, all pass. VM-side status below is from the recorded runs.
+Unprivileged tests, 20 Dec: `python3 -m unittest discover -s tests -p 'test_*.py'` runs 78 tests, all pass. VM-side status below is from the recorded runs.
 
 | Component | Path | State |
 |---|---|---|
 | Kernel hooks | `guard/bpf/` | Hooks **A** (file_open tag), **B** (socket_connect + `check_dest`), **C** (socket_sendmsg), **D** (fork inherit), **E** (exit untag) implemented and VM-verified. Scoped mode (`agent_cg`, hook A) is implemented and VM-verified for tagging in and out of the cgroup (20 Dec). It captures the cgroup once at startup: restarting the agent's scope silently stops enforcement until the guard restarts, and that path is **untested on a real kernel**. |
-| Guard loader | `guard/guard.py`, `policy.py`, `events.py` | Implemented per Contracts 2-3. The `solo` copy was verified in the VM (READY, TAG, UNTAG, exit codes 0/2, hooks detach on exit). The `main` copy, including the probe check, was verified in the VM on 19 Dec. Two independent implementations exist. |
+| Guard loader | `guard/guard.py`, `policy.py`, `events.py`, `watch.py` | Implemented per Contracts 2-3. The `solo` copy was verified in the VM (READY, TAG, UNTAG, exit codes 0/2, hooks detach on exit). The `main` copy, including the probe check, was verified in the VM on 19 Dec. Two independent implementations exist. |
 | Bridge | `bridge/bridge.py` | Implemented per Contract 4 (SNAPSHOT, GUARD_STATE, `--fake`). Verified against the real guard in the VM on `solo`. `tests/test_bridge.py` (ported from `solo`, 9 tests) covers `main`'s bridge state, snapshot, `GUARD_STATE` and `--fake` story. |
 | Dashboard | `dashboard/` | Full Electron + React app. Verified against the mock bridge and the embedded demo feed (browser and desktop checks, recorded evidence in `dashboard/artifacts/`). Verification against the **real** bridge on `main` is unrecorded. |
 | Demo kit | `demo/` | `agent.py` (modes direct, curl, udp, b64, preconnect, ipv6, sendtolie), `internal_api.py`, `attacker.py`, `reset.sh`, `up.sh` (one-command bring-up), supply-chain scenario (`project/Makefile`, `project/tools/preflight.py`), `REAL_AGENT.md`, fake `.env`. Baseline and guarded runs verified. |
@@ -103,8 +104,9 @@ Condensed from the original change log (`git show b57f8bc:docs/shared.md`). Appe
 - 19 Dec: Hook C (`socket_sendmsg`) implemented and verified. It never emits `ALLOW`. TCP Fast Open is expected to be covered but is untested: `MSG_FASTOPEN` skips `security_socket_connect`, yet still reaches `security_socket_sendmsg`, where an unconnected stream socket is judged by `msg_name`. That is reasoning, not a run.
 - 19 Dec: On 7.2.10-200.fc44, `<net/sock.h>` needs six symbols bcc's bundled header lacks. They are stubbed above the include in `syscallguard.bpf.c`, guarded by `#ifndef BPF_F_CPU` (details: `docs/ROADMAP_10X.md` section 1a).
 - 19 Dec: Hook C judges a connected stream socket by its peer, not by `msg_name`, because the kernel ignores a `sendto` address on an established TCP socket. Regression test: `agent.py --mode sendtolie`.
-- 19 Dec: Scoped mode captures the cgroup at startup, so a recreated agent scope leaves the guard enforcing nothing. `guard.py` logs `scoped: cgroup=... ino=...` and `up.sh status` compares that inode and exits non-zero on a mismatch. A live-update fix is deliberately not built: it is the same shape as the `.env` rename lapse and the two want designing together.
+- 19 Dec: Scoped mode captures the cgroup at startup, so a recreated agent scope leaves the guard enforcing nothing. `guard.py` logs `scoped: cgroup=... ino=...` and `up.sh status` compares that inode and exits non-zero on a mismatch. A live-update fix is deliberately not built: it is the same shape as the `.env` rename lapse and the two want designing together. (Superseded 20 Dec: `guard/watch.py` re-captures both, and status now reads the guard's published state rather than that log line.)
 - 19 Dec: Contract 1 gains `sg_config.scoped` and a sixth map, `agent_cg` (`BPF_CGROUP_ARRAY`, one slot). With `guard.py --agent-cgroup DIR`, hook A tags only processes inside that cgroup; without the flag nothing changes. `sg_event` is untouched, so the decoder, bridge and dashboard are unaffected. **Not yet loaded in the VM**: whether an LSM program may call `bpf_current_task_under_cgroup` on 7.2 is unproven.
+- 20 Dec: Contract 3 gains `--scope-state FILE`: the guard publishes the agent cgroup it **currently** holds (path, inode, watcher interval) as JSON, replaced atomically on the first capture and on every re-capture, and removed when the guard is unscoped. `up.sh status` reads it instead of parsing the `scoped:` line out of `guard.err`. Reason: once the watcher re-captures a recreated scope, that log line names a dead inode, and status reported a false `SCOPE STALE` and exited 1 on a healthy guard (seen in the VM, 20 Dec). The kernel side cannot answer the question: a `BPF_CGROUP_ARRAY` slot cannot be read back from userspace, so the guard has to say what it holds. No event type was added; the JSON event schema is untouched.
 - 19 Dec: Contract 2 pins two cases down. An invalid `mode` in the policy file is rejected even when a valid `--mode` overrides it (a security loader fails loudly rather than guessing); this was already the behaviour and is now the decision. An IPv4-mapped IPv6 range in `allow` is rejected, because `check_dest` folds mapped destinations into IPv4 before the lookup and such an entry would never be matched.
 
 ## 6a. Scoped mode: what the 20 Dec VM run proved
@@ -124,7 +126,21 @@ Not verified. Nothing in these docs may claim any of them:
 - The **fail-closed error path**: a negative return from `check_current_task` still tagging. Only the clean 0 and 1 cases were exercised.
 - **Slice recreation** on a real kernel: that a recreated cgroup leaves the guard enforcing nothing, and that `up.sh status` catches it. Only the inode comparison was tested, on the host.
 - **A real agent run**: the harness has never been driven end to end by any agent.
-- **Hook A's overhead**: the one benchmark measured hooks B and C on the send path, with no scoped gate in it.
+- **Hook A's overhead**: the one benchmark measured hook C only (an unconnected UDP `sendto` loop, so hook B never fires), with no scoped gate in it.
+
+## 6b. The two capture-once lapses
+
+`protected_inodes` holds `.env` by inode and `agent_cg` holds a reference to the agent's cgroup. Both are captured once at startup, and the path outlives the object: rename a new file over `.env`, or recreate the slice, and the guard protects nothing without reporting anything.
+
+`guard/watch.py`, on branch `fix/recapture-inodes`, re-stats both from the guard's poll loop and rewrites the maps in place: no reload, no BPF change. inotify covers the file's parent directory; the cgroup is polled, because on cgroup v2 `inotify_add_watch` succeeds and then reports no creation events (measured 20 Dec on 7.2.11). Every re-capture is logged with both inodes.
+
+**The cgroup half is VM-verified (20 Dec, roadmap 2.10 step 3):** `agent cgroup re-captured: ... 14918 -> 15169`, and a `cat` inside the recreated slice tagged correctly. That run also found a second bug: `up.sh status` reported `SCOPE STALE` and exited 1 *after* the legitimate re-capture, because it compared the live inode against the one in the guard's startup log line. The guard now publishes the cgroup it currently holds to `--scope-state FILE` on every capture and re-capture, and status reads that (Contract 3).
+
+**The file half is VM-verified for `sed -i` only (20 Dec, roadmap 2.10 steps 1 and 2).** On `main` the lapse reproduced: inode 1532 -> 12480 after `sed -i`, and `cat` produced no `TAG`. On this branch the guard logged `protected file re-captured ... inode 12480 -> 12525`, `bpftool map dump name protected_inode` held only 12525, and `cat` tagged.
+
+**Still untested, and not covered by that run:** other save patterns — vim with `backupcopy=no`, delete-then-recreate, `mv` over the path — and the race window itself, which no run has tried to hit. `sed -i` is one rename shape; an editor that unlinks first, or writes through several intermediate inodes, has not been seen by this code. The softened rule in `AGENTS.md` stands: the guard now recovers from a save, but a save still leaves the file unprotected until the next poll, so do not edit `.env` while a run is being measured.
+
+A window stays open either way: between the rename and the map write the new file is unprotected. No event type was added, because that would be Contract 3 and is a separate decision.
 
 ## 7. Roadmap and open questions
 

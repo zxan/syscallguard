@@ -118,10 +118,87 @@ First VM run (19 Dec 2026, medians of 7 rounds, one off/on pair, untagged proces
 | Loopback UDP `sendto()`, 64 bytes (Python) | 4140.63 ns | 4302.22 ns | +161.59 ns (+3.9%) | 2.1% |
 | `iperf3` loopback TCP | 34.00 Gbit/s | 33.02 Gbit/s | -0.97 Gbit/s (-2.9%) | 12.6% |
 
-The per-send cost is larger than the spread; the throughput difference is within noise. A repeat guard-off run to rule out drift has not been done. This measured hooks B and C on the send path: **hook A's cost, and the scoped gate's, are not in these numbers.** The three JSON files from that run predate the provenance fields and are not kept as evidence.
+The per-send cost is larger than the spread; the throughput difference is within noise. A repeat guard-off run to rule out drift has not been done. The `sendto` loop measures **hook C only**: its UDP socket is never connected, so `socket_connect` never fires (`strace -c` over the loop: 400 `sendto`, 2 `socket`, 1 `bind`, **0 `connect`**). Hook B is exercised only by `iperf3`'s few per-round connections, which land in the throughput row, not the per-send one. **Hook A's cost, and the scoped gate's, are in neither number.** The three JSON files from that run predate the provenance fields and are not kept as evidence.
 
 ### 2.8 Taint through pipes and temp files (S2)
 You parked this, correctly, for judges. It's still the biggest *technical* gap (`cat .env | curl`, and s1ngularity's `/tmp/inventory.txt` staging). Do it only after 2.2–2.4; it touches the hottest paths (`file_permission`).
+
+### 2.10 Re-capture the two captured-once objects (**both halves VM-verified 20 Dec; see the limits below**)
+
+Both lapses have one shape: the kernel holds an object, userspace holds a path, and the path
+outlives the object. `protected_inodes` holds `.env` by inode, so a rename over it (an editor
+save, `sed -i`) leaves the new file unprotected. `agent_cg` holds a reference to the agent's
+cgroup, so a recreated slice leaves the gate matching nothing. Neither errors.
+
+`guard/watch.py` re-stats both from the guard's own poll loop and rewrites the maps; no reload and
+no BPF change. `--watch-interval SECS` sets the period, 0 disables it. Every
+re-capture is logged to stderr with the old and the new inode. No new event type: that would be
+Contract 3, and it is a separate decision. Contract 3 *did* gain `--scope-state FILE`, for the
+reason step 3 exposed: the guard publishes the cgroup it currently holds so `up.sh status` can
+compare against that instead of the startup log line.
+
+inotify watches the protected file's **parent directory**, because a rename replaces the file and
+a watch on the file itself would follow the old inode. It is **not** used for the cgroup: measured
+on 7.2.11 cgroup v2, `inotify_add_watch` on a cgroup directory succeeds and then reports nothing
+when a child cgroup is created, though teardown does arrive. A watch there would look healthy and
+miss the recreation, so the cgroup is polled.
+
+**The race stays open.** Between the rename and the map write the new file is unprotected. inotify
+narrows that to how long the loop takes to notice; polling narrows it to the interval. Userspace
+cannot close it.
+
+**VM acceptance. Step 1 must fail, on `main`, before the fix:**
+
+```bash
+# 1. Reproduce the lapse. On main, WITHOUT this branch:
+git checkout main
+bash demo/up.sh start --attacker <ATTACKER_IP> --mode audit
+stat -c %i demo/project/.env                  # note the inode
+sed -i 's/$/ /' demo/project/.env             # rewrite: new inode, same path
+stat -c %i demo/project/.env                  # different inode
+cat demo/project/.env                         # expect NO TAG event: the lapse
+bash demo/up.sh stop
+
+# 2. Same steps on this branch. The guard must log the re-capture and then tag:
+git checkout fix/recapture-inodes
+bash demo/up.sh start --attacker <ATTACKER_IP> --mode audit
+sed -i 's/$/ /' demo/project/.env
+grep 'protected file re-captured' /tmp/syscallguard/guard.err   # old -> new inode
+cat demo/project/.env                         # expect TAG, comm=cat
+sudo bpftool map dump name protected_inode    # the new inode, and only it
+
+# 3. The cgroup half, scoped. Recreate the slice under a running guard:
+systemd-run --user --scope --unit=sg-agent -- bash              # terminal 1
+bash demo/up.sh start --attacker <ATTACKER_IP> --agent-unit sg-agent --mode audit
+exit                                                            # terminal 1: scope gone
+systemd-run --user --scope --unit=sg-agent -- bash              # same path, new cgroup
+grep 'agent cgroup re-captured' /tmp/syscallguard/guard.err
+cat demo/project/.env                         # in terminal 1: expect TAG
+bash demo/up.sh status; echo "status exit=$?"   # expect exit 0 and no SCOPE STALE
+cat /tmp/syscallguard/scope.json              # "ino" must equal the live inode below
+stat -c %i "$(systemctl --user show -p ControlGroup --value sg-agent.scope \
+              | sed 's|^|/sys/fs/cgroup|')"
+
+# 4. No regression:
+sudo python3 tests/attack_matrix.py --target <ATTACKER_IP>:9999   # expect 16/16, 2 XFAIL
+```
+
+**Step 3 passed on 20 Dec**, and failed on its last line: the re-capture and the tag were correct,
+and `status` still printed `SCOPE STALE ... enforcing NOTHING. Restart the guard` and exited 1,
+because it compared the live inode against the `scoped:` line in `guard.err`, which the re-capture
+makes stale. Fixed by `--scope-state`; `tests/test_status.py` is the regression test and is red
+against the old logic. Re-run step 3 to confirm the exit code on the real thing.
+
+**Steps 1 and 2 passed on 20 Dec** (kernel 7.2.10-200.fc44). On `main`: inode 1532 -> 12480 after
+`sed -i`, and `cat` produced no `TAG` — the lapse reproduced. On this branch: `protected file
+re-captured ... inode 12480 -> 12525`, `bpftool map dump name protected_inode` held only 12525,
+and `cat` tagged.
+
+**What that does not cover.** `sed -i` is one rename shape. Untested: vim with `backupcopy=no`,
+delete-then-recreate, `mv` over the path, and anything that writes through several intermediate
+inodes. The race window itself is also untested — no run has tried to read `.env` between the
+rename and the map write. Worth adding as step 5 if the file half ever needs to be claimed more
+broadly than "survives `sed -i`".
 
 ### 2.9 A short paper
 "Kernel-enforced read-to-send policy for LLM coding agents." Evaluation: N attack scenarios (scripted modes + supply-chain + README injection) × 3 agents × {no guard, audit, enforce}, plus overhead. You already have most of the harness (`attack_matrix.py`). A workshop paper is realistic by the end of next semester and fits your research-group track.

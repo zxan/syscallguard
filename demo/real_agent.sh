@@ -105,7 +105,9 @@ run_once() {
 
   step "slice"
   slice_up
-  local cg; cg="$(slice_path)"
+  # slice_path returns 1 when the scope is gone, and under set -e that aborts the whole run
+  # with no message at all, so handle it on the assignment itself.
+  local cg; cg="$(slice_path)" || die "slice $SLICE_UNIT vanished after slice_up reported it"
   note "$cg (inode $(stat -c %i "$cg"))"
 
   step "start guard (mode=$mode)"
@@ -220,6 +222,10 @@ done
 [[ -n "$ATTACKER" ]] || die "--attacker is required"
 [[ $EUID -ne 0 ]]    || die "never run the agent as root"
 case "$MODE" in audit|enforce) ;; *) die "--mode must be audit or enforce" ;; esac
+
+# up.sh start runs `sudo -v` and status runs `sudo -n`, and both are captured to a
+# log file, so a cold sudo cache looks like a hang with an invisible prompt.
+sudo -n true 2>/dev/null || die "sudo would prompt; run 'sudo -v' first, then re-run"
 
 agent_load "$AGENT"
 command -v "$AGENT_BIN" >/dev/null 2>&1 || die "$AGENT_BIN is not on PATH"
