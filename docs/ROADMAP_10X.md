@@ -123,17 +123,19 @@ The per-send cost is larger than the spread; the throughput difference is within
 ### 2.8 Taint through pipes and temp files (S2)
 You parked this, correctly, for judges. It's still the biggest *technical* gap (`cat .env | curl`, and s1ngularity's `/tmp/inventory.txt` staging). Do it only after 2.2–2.4; it touches the hottest paths (`file_permission`).
 
-### 2.10 Re-capture the two captured-once objects (**written 20 Dec, UNVERIFIED in the VM**)
+### 2.10 Re-capture the two captured-once objects (**cgroup half VM-verified 20 Dec; file half UNVERIFIED**)
 
 Both lapses have one shape: the kernel holds an object, userspace holds a path, and the path
 outlives the object. `protected_inodes` holds `.env` by inode, so a rename over it (an editor
 save, `sed -i`) leaves the new file unprotected. `agent_cg` holds a reference to the agent's
 cgroup, so a recreated slice leaves the gate matching nothing. Neither errors.
 
-`guard/watch.py` re-stats both from the guard's own poll loop and rewrites the maps; no reload,
-no contract change, no BPF change. `--watch-interval SECS` sets the period, 0 disables it. Every
+`guard/watch.py` re-stats both from the guard's own poll loop and rewrites the maps; no reload and
+no BPF change. `--watch-interval SECS` sets the period, 0 disables it. Every
 re-capture is logged to stderr with the old and the new inode. No new event type: that would be
-Contract 3, and it is a separate decision.
+Contract 3, and it is a separate decision. Contract 3 *did* gain `--scope-state FILE`, for the
+reason step 3 exposed: the guard publishes the cgroup it currently holds so `up.sh status` can
+compare against that instead of the startup log line.
 
 inotify watches the protected file's **parent directory**, because a rename replaces the file and
 a watch on the file itself would follow the old inode. It is **not** used for the cgroup: measured
@@ -172,13 +174,23 @@ exit                                                            # terminal 1: sc
 systemd-run --user --scope --unit=sg-agent -- bash              # same path, new cgroup
 grep 'agent cgroup re-captured' /tmp/syscallguard/guard.err
 cat demo/project/.env                         # in terminal 1: expect TAG
-bash demo/up.sh status                        # expect no SCOPE STALE warning
+bash demo/up.sh status; echo "status exit=$?"   # expect exit 0 and no SCOPE STALE
+cat /tmp/syscallguard/scope.json              # "ino" must equal the live inode below
+stat -c %i "$(systemctl --user show -p ControlGroup --value sg-agent.scope \
+              | sed 's|^|/sys/fs/cgroup|')"
 
 # 4. No regression:
 sudo python3 tests/attack_matrix.py --target <ATTACKER_IP>:9999   # expect 16/16, 2 XFAIL
 ```
 
-Until step 2 and step 3 pass in the VM, nothing may claim either gap is closed.
+**Step 3 passed on 20 Dec**, and failed on its last line: the re-capture and the tag were correct,
+and `status` still printed `SCOPE STALE ... enforcing NOTHING. Restart the guard` and exited 1,
+because it compared the live inode against the `scoped:` line in `guard.err`, which the re-capture
+makes stale. Fixed by `--scope-state`; `tests/test_status.py` is the regression test and is red
+against the old logic. Re-run step 3 to confirm the exit code on the real thing.
+
+Step 1 and step 2 (the `.env` rename) have **not** been run. Until they pass, nothing may claim
+the file half is closed.
 
 ### 2.9 A short paper
 "Kernel-enforced read-to-send policy for LLM coding agents." Evaluation: N attack scenarios (scripted modes + supply-chain + README injection) × 3 agents × {no guard, audit, enforce}, plus overhead. You already have most of the harness (`attack_matrix.py`). A workshop paper is realistic by the end of next semester and fits your research-group track.

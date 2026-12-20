@@ -27,12 +27,14 @@ ARCHITECTURE.md    the four contracts, hooks, design decisions, known gaps
 docs/              ROADMAP_10X.md, TROUBLESHOOTING.md, solo-notes.md, presentation/ (runbook, demo-day, solo run sheet, judge Q&A)
 policy/            policy.example.toml (copy to policy.toml, which is gitignored)
 guard/             guard.py (loader), policy.py (Contract 2), events.py (decoder),
-                   watch.py (re-capture renamed files and recreated cgroups)
+                   watch.py (re-capture renamed files and recreated cgroups; publishes
+                   the cgroup the guard currently holds for `up.sh status`)
 guard/bpf/         sg_common.h (Contract 1), syscallguard.bpf.c (hooks)
 bridge/            bridge.py: stdin JSON lines -> WebSocket, with SNAPSHOT and --fake
 dashboard/         Electron + React + Vite + TypeScript app (own README, docs/)
 demo/              agent.py, internal_api.py, attacker.py, reset.sh, up.sh, solo-policy.toml, REAL_AGENT.md, project/ (fake .env)
-tests/             test_policy.py, test_events.py, test_bridge.py, test_verdict.py, test_watch.py
+tests/             test_policy.py, test_events.py, test_bridge.py, test_verdict.py, test_watch.py,
+                   test_status.py
                    (unprivileged); attack_matrix.py (root, VM)
 scripts/           check_env.sh, lsm_smoke_test.py, learn_allowlist.py, bench_overhead.py,
                    probe_cgroup_helper.py
@@ -79,13 +81,15 @@ sudo python3 guard/guard.py -p policy/policy.toml [--mode audit|enforce] [--watc
   | python3 bridge/bridge.py --host 0.0.0.0 --port 8765
 
 # Scoped to one agent: only processes in that cgroup are tagged, so your own
-# tools keep working. ORDER MATTERS: the scope must exist before the guard starts,
-# and the guard must be restarted whenever the agent's scope restarts.
+# tools keep working. ORDER MATTERS: the scope must exist before the guard starts.
+# The watcher re-captures a recreated scope within --watch-interval; with the watcher
+# off (0) the guard must be restarted whenever the agent's scope restarts.
 systemd-run --user --scope --unit=sg-agent -- bash   # terminal 1: the agent's shell
 bash demo/up.sh start --attacker <ip> --agent-unit sg-agent   # terminal 2, resolves the path
-bash demo/up.sh status      # warns loudly if that scope was recreated under the guard
-# Then run the agent in terminal 1's shell. Tagging in and out of the cgroup is
-# VM-verified (20 Dec); the stale-scope and error paths are not. See CONTEXT.md 6a.
+bash demo/up.sh status      # exit 0 only if the guard holds the LIVE cgroup
+# Then run the agent in terminal 1's shell. Tagging in and out of the cgroup, and
+# re-capture of a recreated scope, are VM-verified (20 Dec); the error paths are
+# not. See CONTEXT.md 6a and 6b.
 # Without up.sh: sudo python3 guard/guard.py -p policy/policy.toml --agent-cgroup <dir>
 
 # Bridge without a kernel (any OS)
@@ -163,9 +167,10 @@ Known gaps. Do NOT claim to block these, and do NOT silently try to fix them out
 - In scoped mode, anything the agent delegates to that lives outside its cgroup (a
   systemd-launched language server, `dockerd`, a user service) reads a protected file without
   being tagged. Scoping buys the false-positive fix at this cost
-- In scoped mode, the guard holds a reference to the cgroup it opened at startup, not to its
-  path. If the agent's scope is torn down and recreated, the guard enforces nothing until it
-  is restarted. `up.sh status` reports it; nothing in the kernel does. A fix is written but
-  unverified (roadmap 2.10)
+- In scoped mode, the guard holds a reference to the cgroup it opened, not to its path. A
+  recreated scope is re-captured by the watcher (VM-verified 20 Dec), but only on the next
+  poll: until then nothing in the new scope is tagged. With `--watch-interval 0` it is never
+  re-captured and the guard must be restarted. Nothing in the kernel reports either state;
+  `up.sh status` does, by comparing against the inode the guard publishes
 
 A side effect, not a gap: a tagged process that resolves names through anything other than the `127.0.0.53` stub has its DNS blocked.

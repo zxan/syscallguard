@@ -3,7 +3,7 @@
 # Contracts: ARCHITECTURE.md Contract 1 (maps), Contract 2 (policy), Contract 3 (CLI + JSON schema).
 #
 #   sudo python3 guard/guard.py -p POLICY [--mode audit|enforce] [--agent-cgroup DIR]
-#                               [--watch-interval SECS] [--debug]
+#                               [--watch-interval SECS] [--scope-state FILE] [--debug]
 #
 # stdout: one JSON object per line, flushed. Every log line goes to stderr.
 # Exit codes: 0 clean shutdown on SIGINT/SIGTERM, 2 bad policy, 3 BPF load failure.
@@ -112,6 +112,10 @@ def main():
     ap.add_argument("--watch-interval", type=float, default=2.0, metavar="SECS",
                     help="how often to re-stat the protected paths and the agent cgroup, "
                          "so a renamed file or a recreated cgroup is picked up (0 disables)")
+    ap.add_argument("--scope-state", metavar="FILE",
+                    help="publish the agent cgroup the guard currently holds to this JSON "
+                         "file, on every capture and re-capture, so `up.sh status` can "
+                         "compare against the live reference instead of parsing a log line")
     ap.add_argument("--debug", action="store_true", help="verbose logging on stderr")
     args = ap.parse_args()
     logging.basicConfig(stream=sys.stderr, level=logging.DEBUG if args.debug else logging.INFO,
@@ -124,7 +128,7 @@ def main():
         return 2
     for ino, path in pol.inode_paths.items():
         log.info("protecting ino=%d %s", ino, path)
-    agent_cgroup = None
+    agent_cgroup = agent_ino = None
     if args.agent_cgroup:
         # Fail before loading: a missing cgroup must not leave the guard tagging nothing.
         agent_cgroup = os.path.realpath(args.agent_cgroup)
@@ -133,9 +137,12 @@ def main():
             return 2
         # The map will hold a reference to this cgroup, not to its path. If the agent's scope
         # is torn down and recreated, the path comes back pointing at a different cgroup and
-        # nothing in it is ever tagged. The inode is how `up.sh status` catches that.
-        log.info("scoped: cgroup=%s ino=%d", agent_cgroup, os.stat(agent_cgroup).st_ino)
-        log.info("scoped: restart the guard whenever the agent's scope restarts")
+        # nothing in it is ever tagged. Stat once: the log line, the published state and the
+        # watcher's baseline must all name the same capture.
+        agent_ino = os.stat(agent_cgroup).st_ino
+        log.info("scoped: cgroup=%s ino=%d", agent_cgroup, agent_ino)
+        if args.watch_interval <= 0:
+            log.info("scoped: watcher off, so restart the guard if the agent's scope restarts")
     else:
         log.info("unscoped: any process that reads a protected file is tagged")
 
@@ -152,6 +159,16 @@ def main():
         emit(guard_event("ERROR", pol.mode, message=f"BPF load failed: {e}"))
         log.error("BPF load failed: %s", e)
         return 3
+
+    if args.scope_state:
+        if agent_cgroup:
+            watch.write_scope_state(args.scope_state, agent_cgroup, agent_ino, args.watch_interval)
+        else:
+            # An unscoped guard must not leave an earlier run's scope file for status to read.
+            try:
+                os.unlink(args.scope_state)
+            except FileNotFoundError:
+                pass
 
     # bpf_ktime_get_ns() is CLOCK_MONOTONIC, so the offset pairs wall time with that clock.
     ctx = events.EventContext(inode_paths=pol.inode_paths,
@@ -177,12 +194,14 @@ def main():
             ctx.inode_paths[new_ino] = path                    # so events still resolve `file`
             ctx.inode_paths.pop(old_ino, None)
 
-        def recapture_cgroup(path, _old_ino, _new_ino):
+        def recapture_cgroup(path, _old_ino, new_ino):
             b["agent_cg"][0] = path
+            if args.scope_state:
+                watch.write_scope_state(args.scope_state, path, new_ino, args.watch_interval)
 
         watcher = watch.Watcher(
             protected=dict(zip(pol.protect, pol.inodes)),
-            cgroup=(agent_cgroup, os.stat(agent_cgroup).st_ino) if agent_cgroup else None,
+            cgroup=(agent_cgroup, agent_ino) if agent_cgroup else None,
             on_file=recapture_file, on_cgroup=recapture_cgroup,
             log=lambda m: log.warning("%s", m), interval=args.watch_interval)
         log.info("watching for inode changes every %ss%s", args.watch_interval,

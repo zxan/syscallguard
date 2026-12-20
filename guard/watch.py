@@ -23,11 +23,12 @@ from __future__ import annotations
 
 import ctypes
 import ctypes.util
+import json
 import os
 import select
 import struct
 
-__all__ = ["changed_inodes", "Inotify", "Watcher"]
+__all__ = ["changed_inodes", "Inotify", "Watcher", "write_scope_state", "read_scope_state"]
 
 IN_CLOSE_WRITE = 0x00000008
 IN_MOVED_FROM = 0x00000040
@@ -122,6 +123,27 @@ class Inotify:
         if self.fd is not None:
             os.close(self.fd)
             self.fd = None
+
+
+def write_scope_state(path, cgroup, inode, watch_interval):
+    """Publish the cgroup the guard holds RIGHT NOW, for `up.sh status` to compare against.
+
+    Called on the first capture and on every re-capture. Before this existed, status
+    parsed the startup line out of guard.err, so a legitimate re-capture left it
+    comparing the live cgroup against the dead inode and reporting a false stale scope.
+    os.replace is atomic, so a reader never sees a half-written file.
+    """
+    tmp = f"{path}.tmp"
+    with open(tmp, "w") as f:
+        json.dump({"cgroup": cgroup, "ino": inode, "watch_interval": watch_interval}, f)
+        f.write("\n")
+    os.replace(tmp, path)
+
+
+def read_scope_state(path):
+    """The inverse, for tests and for anything that would otherwise grep a log."""
+    with open(path) as f:
+        return json.load(f)
 
 
 class Watcher:

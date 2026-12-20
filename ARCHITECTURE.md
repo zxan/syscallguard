@@ -182,7 +182,8 @@ An IPv4-mapped IPv6 range in `allow` (`::ffff:10.0.0.0/104`) is rejected. `check
 ## Contract 3: Guard CLI and JSON event schema (stdout of `guard.py`)
 
 ```
-sudo python3 guard/guard.py -p policy/policy.toml [--mode audit|enforce] [--debug]
+sudo python3 guard/guard.py -p policy/policy.toml [--mode audit|enforce] [--agent-cgroup DIR]
+                            [--watch-interval SECS] [--scope-state FILE] [--debug]
 ```
 
 - Loads the BPF program, fills `protected_inodes` (`st_ino`), `allow_v4`/`allow_v6` and `config`, emits `READY`, then polls the ring buffer forever.
@@ -211,6 +212,21 @@ sudo python3 guard/guard.py -p policy/policy.toml [--mode audit|enforce] [--debu
 | `mode` | string | current mode |
 
 The `READY` event also carries `"protect": [...]` and `"allow": [...]`. The `ERROR` event carries `"message": "..."`.
+
+`--scope-state FILE` writes the cgroup the guard **currently** holds, replaced atomically on the
+first capture and on every re-capture, and removed when the guard is unscoped. It is the only
+machine-readable way to ask what the `agent_cg` reference points at; the kernel map cannot be
+read back, and the startup log line goes stale the moment the watcher re-captures.
+
+```json
+{"cgroup": "/sys/fs/cgroup/.../sg-agent.slice", "ino": 15169, "watch_interval": 2.0}
+```
+
+| Field | Type | Notes |
+|---|---|---|
+| `cgroup` | string | the realpath the guard captured |
+| `ino` | int | the inode of the cgroup the kernel holds right now |
+| `watch_interval` | float | the watcher's period; `0` means it is off and a recreated scope will never be re-captured |
 
 ## Contract 4: Bridge WebSocket protocol (`bridge/bridge.py`)
 

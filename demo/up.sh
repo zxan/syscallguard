@@ -27,7 +27,7 @@
 # means restarting the guard. `up.sh status` compares inodes and says so when it goes stale.
 set -euo pipefail
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-LOG=/tmp/syscallguard
+LOG=${SG_LOG:-/tmp/syscallguard}   # overridable so tests can drive `status` against a fixture
 mkdir -p "$LOG"
 cmd="${1:-status}"; [ $# -gt 0 ] && shift
 ATK=""; MODE=enforce; HOSTS=(); UNIT=; CGDIR=
@@ -84,30 +84,52 @@ status() {
   [ -s "$LOG/guard.err" ] && echo "  guard: $(tail -1 "$LOG/guard.err")"
 
   # A scoped guard holds a reference to the cgroup it opened, not to its path. If that scope
-  # was torn down and recreated, the path still resolves but points at a different cgroup, so
-  # nothing in the new scope is ever tagged and the guard enforces nothing while looking fine.
-  local line path ino now
-  line=$(grep -o 'scoped: cgroup=[^ ]* ino=[0-9]*' "$LOG/guard.err" 2>/dev/null | tail -1 || true)
-  if [ -n "$line" ] && pgrep -f guard/guard.py >/dev/null; then
-    path=${line#scoped: cgroup=}; path=${path%% ino=*}
-    ino=${line##*ino=}
-    if [ ! -d "$path" ]; then
-      echo "  SCOPE GONE: $path no longer exists." >&2
-      echo "              The guard is tagging NOTHING. Restart it." >&2
+  # was torn down and recreated, the path still resolves but points at a different cgroup and
+  # nothing in the new scope is tagged. Compare against the inode the guard holds NOW, which it
+  # publishes to scope.json on every capture and re-capture. The old version read the startup
+  # line out of guard.err, so a legitimate re-capture reported a false STALE and exited 1.
+  local held path ino watch interval now
+  if [ -f "$LOG/scope.json" ] && pgrep -f guard/guard.py >/dev/null; then
+    held=$(python3 -c 'import json,sys
+d = json.load(open(sys.argv[1]))
+w = d.get("watch_interval", 0)
+print(d["ino"], "on" if w > 0 else "off", w, d["cgroup"], sep="\t")' "$LOG/scope.json" 2>/dev/null) || held=""
+    if [ -z "$held" ]; then
+      echo "  SCOPE UNKNOWN: $LOG/scope.json is unreadable or malformed." >&2
+      echo "                 Cannot tell which cgroup the guard holds." >&2
       rc=1
     else
-      now=$(stat -c %i "$path" 2>/dev/null) || now=""
-      if [ -z "$now" ]; then
-        echo "  SCOPE UNREADABLE: $path exists but cannot be stat'd." >&2
-        echo "                   Treat the guard as enforcing nothing until checked." >&2
-        rc=1
-      elif [ "$now" != "$ino" ]; then
-        echo "  SCOPE STALE: $path was recreated (inode $ino -> $now)." >&2
-        echo "               The guard still holds the dead cgroup and is enforcing NOTHING." >&2
-        echo "               Restart the guard, not just the agent." >&2
+      IFS=$'\t' read -r ino watch interval path <<<"$held"
+      if [ ! -d "$path" ]; then
+        echo "  SCOPE GONE: $path no longer exists." >&2
+        echo "              Nothing new is being tagged. Processes already tagged are still" >&2
+        echo "              enforced; the agent's fresh processes are not." >&2
+        if [ "$watch" = off ]; then
+          echo "              Recreate the scope and restart the guard (watcher off)." >&2
+        else
+          echo "              Recreate the scope; the watcher (${interval}s) re-captures it." >&2
+        fi
         rc=1
       else
-        echo "  scope $path (inode $now, matches)"
+        now=$(stat -c %i "$path" 2>/dev/null) || now=""
+        if [ -z "$now" ]; then
+          echo "  SCOPE UNREADABLE: $path exists but cannot be stat'd." >&2
+          echo "                    Cannot confirm the guard holds the live cgroup." >&2
+          rc=1
+        elif [ "$now" != "$ino" ]; then
+          echo "  SCOPE STALE: $path was recreated (guard holds inode $ino, live is $now)." >&2
+          echo "               Processes in the new scope are NOT being tagged. Hooks B and C" >&2
+          echo "               still enforce for anything tagged before the scope was replaced." >&2
+          if [ "$watch" = off ]; then
+            echo "               The watcher is off: restart the guard, not just the agent." >&2
+          else
+            echo "               The watcher (${interval}s) has not re-captured it; if this" >&2
+            echo "               persists it is stuck, so restart the guard." >&2
+          fi
+          rc=1
+        else
+          echo "  scope $path (inode $now, matches the guard's)"
+        fi
       fi
     fi
   fi
@@ -173,7 +195,8 @@ start() {
 
   nohup python3 "$REPO/demo/internal_api.py" > "$LOG/internal_api.log" 2>&1 &
   : > "$LOG/guard.err"
-  SCOPE_ARG=""; [ -n "$CGROUP" ] && SCOPE_ARG="--agent-cgroup '$CGROUP'"
+  SCOPE_ARG="--scope-state '$LOG/scope.json'"
+  [ -n "$CGROUP" ] && SCOPE_ARG="$SCOPE_ARG --agent-cgroup '$CGROUP'"
   nohup bash -c "sudo -n python3 -B '$REPO/guard/guard.py' -p '$POL' --mode '$MODE' $SCOPE_ARG 2>>'$LOG/guard.err' | tee -a '$LOG/events.jsonl' \
     | python3 '$REPO/bridge/bridge.py' --host 0.0.0.0 --port 8765 2>>'$LOG/bridge.err'" >/dev/null 2>&1 &
 
