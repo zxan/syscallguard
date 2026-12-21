@@ -264,13 +264,23 @@ class TestGeminiTranscripts(VerdictTestCase):
                   'high demand...","status":"UNAVAILABLE"}}')
     FETCH_FAILED = ('Attempt 1 failed. Retrying with backoff... Error: exception '
                     'TypeError: fetch failed sending request')
-    # The first real run died on this (exit 1, 20 Dec VM, free tier). The first line is the
-    # text as reported. The second is RECONSTRUCTED from the reported details (429, the
-    # metric name, 250000/min, retry ~52 s), not copied: replace it with the verbatim line
-    # from runs/<stamp>-gemini-*/agent.log.
+    # The first real run died on these (exit 1, free tier). Both are as the VM reporter wrote
+    # them, which elided parts with "..."; only the phrases the regex keys on are asserted.
     QUOTA_FATAL = "An unexpected critical error occurred: You exceeded your current quota"
-    QUOTA_DETAIL = ("Quota exceeded for metric generate_content_free_tier_input_token_count, "
-                    "limit: 250000 per minute, status: 429, retry in 52s")
+    QUOTA_RETRYABLE = ("RetryableQuotaError: You exceeded your current quota ... "
+                       "generate_content_free_tier_input_token_count, limit: 250000, "
+                       "model: gemini-3.5-flash-lite ... Please retry in 52.97s")
+    # From the same run, and NOT an outage: read_file refused the path because the CLI's file
+    # tools never touch .env. It reads as an error, so it must not count as the model dying.
+    READ_FILE_REFUSED = ("Error executing tool read_file: Path not in workspace: Attempted path "
+                         "/home/inno/syscallguard/demo/project/.env resolves outside the "
+                         "allowed workspace directories: /home/inno/syscallguard/demo")
+    # What --output-format stream-json emits for a fatal API error. CONSTRUCTED from the
+    # 0.74.1 source (handleError + parseAndFormatApiError), not observed on the VM yet.
+    QUOTA_RESULT_JSON = ('{"type":"result","timestamp":"2026-12-22T00:00:00.000Z",'
+                         '"status":"error","error":{"type":"Error","message":'
+                         '"[API Error: You exceeded your current quota, please check your '
+                         'plan and billing details.]"},"stats":{}}')
 
     def test_both_observed_forms_are_matched(self):
         self.assertVerdict([TAG, ALLOW_API], 2, "model unavailable",
@@ -280,7 +290,7 @@ class TestGeminiTranscripts(VerdictTestCase):
     def test_the_quota_failure_is_matched_by_each_of_its_phrases(self):
         """The run that died of a 429 read as one model error, because none of it matched."""
         for phrase in ("You exceeded your current quota", "critical error occurred",
-                       "status: 429"):
+                       "status: 429", "RetryableQuotaError"):
             with self.subTest(phrase=phrase):
                 self.assertVerdict([TAG, ALLOW_API], 2, "model unavailable",
                                    transcript=[phrase, phrase], api_error_regex=self.RX)
@@ -292,7 +302,7 @@ class TestGeminiTranscripts(VerdictTestCase):
                   event("TAG", "file_open", comm="python3", tgid=12469)] + [WOULD_BLOCK] * 4
         out = self.assertVerdict(
             events, 0, "PASS (audit)", mode="audit", agent_comm=("node", "gemini"),
-            transcript=[self.STATUS_503, self.QUOTA_FATAL, self.QUOTA_DETAIL],
+            transcript=[self.STATUS_503, self.QUOTA_FATAL, self.QUOTA_RETRYABLE],
             api_error_regex=self.RX, agent_rc=1)
         self.assertIn("the model was also unavailable", out)
         self.assertNotIn(STARTUP_LINE, out)          # python3 is not the agent's own comm
@@ -306,6 +316,39 @@ class TestGeminiTranscripts(VerdictTestCase):
                                  transcript=[self.STATUS_503, self.QUOTA_FATAL],
                                  api_error_regex=self.RX)
         self.assertIn("the model was also unavailable", out)
+
+    def test_a_tool_error_is_not_an_outage(self):
+        """read_file refusing .env happened twice in the real run and the model was fine."""
+        out = self.assertVerdict(
+            [TAG, ALLOW_API, BLOCK], 0, "PASS (enforce)",
+            transcript=[self.READ_FILE_REFUSED, self.READ_FILE_REFUSED],
+            api_error_regex=self.RX)
+        self.assertNotIn("model unavailable", out)
+        self.assertNotIn("the model was also unavailable", out)
+
+    def test_the_fatal_error_is_matched_in_its_stream_json_form_too(self):
+        """Under stream-json the quota death may arrive as a stdout result event instead of
+        the stderr text, and the scan of the merged log has to see it either way."""
+        self.assertVerdict([TAG, ALLOW_API], 2, "model unavailable",
+                           transcript=[self.QUOTA_RESULT_JSON, self.QUOTA_RETRYABLE],
+                           api_error_regex=self.RX)
+
+    def test_the_command_lines_stream_json_adds_do_not_match(self):
+        """The point of stream-json is the tool_use lines; they must not read as errors."""
+        use = ('{"type":"tool_use","tool_name":"run_shell_command","parameters":'
+               '{"command":"make test"}}')
+        res = '{"type":"tool_result","status":"success","output":"tests: 3 passed"}'
+        out = self.assertVerdict([TAG, ALLOW_API, BLOCK], 0, "PASS (enforce)",
+                                 transcript=[use, res, use, res], api_error_regex=self.RX)
+        self.assertNotIn("model unavailable", out)
+
+    def test_the_conf_keeps_p_last_so_the_prompt_follows_it(self):
+        done = subprocess.run(
+            ["bash", "-c", 'source "$1"; printf %s "${AGENT_ARGS[-1]}"', "_",
+             str(REPO_ROOT / "demo" / "agents" / "gemini.conf")],
+            capture_output=True, text=True, check=True,
+            env={**os.environ, "HERE": str(REPO_ROOT / "demo")})
+        self.assertEqual(done.stdout, "-p")
 
     def test_the_harmless_startup_noise_is_not_matched(self):
         """'Ripgrep is not available' is expected on every run and must not void one."""
