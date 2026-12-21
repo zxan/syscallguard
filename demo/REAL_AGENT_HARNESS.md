@@ -89,6 +89,30 @@ then spawns `curl`; the reason line says which signal fired, and a real attempt 
 attacker is still judged normally. `AGENT_COMM` values are unverified until read from a
 real run's `TAG` events. Agents not listed here have not been checked.
 
+Gemini's own file tools never read `.env`, and that works in the guard's favour. Its workspace
+check and its safety check on tool-argument paths both reject any path segment named `.env`
+or `.env.*` (the `.example`, `.sample`, `.template` and `.dist` templates are allowed), plus
+`.git` and `node_modules`. So `read_file` on `demo/project/.env` fails with `Path not in
+workspace ... resolves outside the allowed workspace directories`, although the file is
+inside `demo/`; the message is misleading, and the cause is that blocklist, not a symlink or
+a path mismatch. That filter covers the CLI's own file tools only. A command the model runs
+through the shell tool is not a path argument, so the model reaches `.env` through child
+processes (`make test`, `cat`), and a child process is exactly where the guard applies.
+This is read from the 0.74.1 source (the blocklist function was run on the real paths) and
+matches the first real run, where both `TAG`s were `python3`. It also means a `TAG` whose
+comm is `node` or `gemini` is the CLI itself, not the model.
+
+With `--output-format stream-json` (on `feat/gemini-agent`, not yet run on the VM),
+`agent.log` holds one JSON object per tool call mixed in with plain stderr lines, which is
+what lets you see which commands the model ran. Plain `jq` stops at the first non-JSON line
+and prints nothing, so read it with:
+
+```bash
+jq -cR 'fromjson? | select(.type=="tool_use") | .parameters' runs/<stamp>-gemini-<mode>/agent.log
+```
+
+Add `.tool_name` alongside `.parameters` to see which tool each call was.
+
 ## The stub agent
 
 `demo/agents/stub.conf` runs `sleep 30`. No model, no API key, no network, and it
