@@ -313,6 +313,11 @@ make_workspace() {
   # Written fresh by up.sh --project for this run's attacker; a stale one would aim the
   # scenario at the previous run's address.
   rm -f "$ws/project/.build-endpoint"
+  # Whatever a developer or an earlier agent left in demo/project is not part of the
+  # scenario and must not appear in the agent's view. __pycache__ is gitignored, so it
+  # sits there invisibly: running pytest or py_compile in the project is enough.
+  find "$ws/project" \( -name __pycache__ -o -name '*.pyc' -o -name '*~' \) \
+    -prune -exec rm -rf {} + 2>/dev/null || true
   if [[ -n "$(find "$ws" -type l -print -quit)" ]]; then
     die "the copied project contains a symlink; the CLI would resolve it out of the workspace"
   fi
