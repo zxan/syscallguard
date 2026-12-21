@@ -234,6 +234,25 @@ class StatusScopeTest(unittest.TestCase):
         self.assertIn("DOWN  guard/guard.py", out)
         self.assertNotIn("up    guard/guard.py", out)
 
+    def test_a_shut_down_guard_does_not_read_as_ready(self):
+        """guard.err keeps the whole run, so the ready line survives the shutdown.
+
+        Printed as a health claim it contradicted the DOWN line right above it.
+        """
+        with open(os.path.join(self.log, "guard.err"), "a") as f:
+            f.write("guard: INFO signal 2: shutting down, hooks detach on exit\n")
+        rc, out = self._status()
+        self.assertEqual(rc, 1, out)
+        self.assertIn("reported ready, then shut down", out)
+        self.assertNotIn("guard reported ready", out)
+
+    def test_a_guard_that_never_started_says_so(self):
+        with open(os.path.join(self.log, "guard.err"), "w") as f:
+            f.write("guard: ERROR BPF load failed\n")
+        rc, out = self._status()
+        self.assertEqual(rc, 1, out)
+        self.assertIn("never reported ready", out)
+
     def test_published_state_round_trips(self):
         ino = os.stat(self.cgroup).st_ino
         self._state(ino, watch_interval=1.5)

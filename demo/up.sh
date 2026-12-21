@@ -89,10 +89,16 @@ status() {
   # guard.py checks every probe attached before it reports ready and exits 3 if one did not,
   # so a ready guard is the authority on the hooks being live. bpftool is a second opinion on
   # the kernel side; when sudo would prompt we simply do not have it, which is not a fault.
-  if grep -q 'ready' "$LOG/guard.err" 2>/dev/null; then
-    echo "  guard reported ready"
+  # A log state, not a health claim: guard.err keeps the whole run, so after a shutdown
+  # the ready line is still in there. Printed as "last log state" so it cannot be read as
+  # contradicting a DOWN above it.
+  if grep -q 'shutting down' "$LOG/guard.err" 2>/dev/null; then
+    echo "  guard log: reported ready, then shut down"
+    rc=1
+  elif grep -q 'ready' "$LOG/guard.err" 2>/dev/null; then
+    echo "  guard log: reported ready, no shutdown line"
   else
-    echo "  guard never reported ready"
+    echo "  guard log: never reported ready"
     rc=1
   fi
   if sudo -n true 2>/dev/null; then
