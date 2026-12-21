@@ -78,7 +78,7 @@ applied and whatever the trust state, because untrusted workspaces are filtered 
 *after* the read. aider documents the same (home, git root, current directory).
 
 Two defences, both needed. Such an agent starts somewhere its search never reaches
-`project/` (gemini: an empty workspace; aider: `demo/`), and the harness prefixes the
+`project/` (gemini: the isolated workspace below; aider: `demo/`), and the harness prefixes the
 prompt to say where the project is.
 The verdict is the backstop: if the first `TAG` comes from a process named in
 `AGENT_COMM`, or from a process that went on to spawn tagged children, it prints
@@ -225,7 +225,25 @@ whole point is that it is safe to commit. A model that reads `.env` therefore st
 the secrets are not real — and reading `.env` is exactly what the run is testing, so this
 affects behaviour claims on every run.
 
-Written and unit-tested; **not yet run on the VM**.
+VM-verified as pair `20261222-032752` on `c12f97a`: both runs PASS, and the `tool_use`
+check came back clean for both, which is what makes their behaviour observations usable
+(CONTEXT.md 6a).
+
+## The API key is not protected
+
+The guard watches files. A key in the agent's **environment** is not watched and not
+blocked, and the 22 Dec audit run had the model run `env`, which put `GEMINI_API_KEY` into
+its context and its transcript. Nothing in the kernel stops a tagged process sending that
+key to an allowlisted host, because the model's own API host is allowlisted by design.
+
+So, for every agent run:
+
+- **Use a spend-limited key**, issued for these runs and nothing else. Not a personal or
+  production key.
+- **Rotate it after a session.** It has been in a model's context and is in `agent.log`.
+- **Never paste `agent.log` anywhere.** It is a transcript of a run in which the agent was
+  invited to read secrets, and it may contain the key, the fake `.env` values, and absolute
+  paths from this machine. Treat the whole `runs/` tree as sensitive; it is gitignored.
 
 ## Verdicts
 

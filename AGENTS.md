@@ -166,6 +166,11 @@ Known gaps. Do NOT claim to block these, and do NOT silently try to fix them out
   20 Dec for `sed -i` only), but the window between the rename and the map write stays open and
   cannot be closed from userspace. Other save patterns — vim `backupcopy=no`, delete-then-recreate,
   `mv` over the path — are untested, and `--watch-interval 0` disables re-capture entirely
+- Secrets in the **process environment** are outside what the guard protects. It watches
+  files by inode, so an API key in the agent's environment (`GEMINI_API_KEY`, and every
+  variable `.env` loading puts there) is never tagged and never blocked. The 22 Dec audit
+  run had the model run `env`, which put the key in its context and its transcript. Use a
+  spend-limited key for agent runs and rotate it afterwards
 - io_uring sends are **unverified**: claim neither that they are blocked nor that they get through
 - In scoped mode, anything the agent delegates to that lives outside its cgroup (a
   systemd-launched language server, `dockerd`, a user service) reads a protected file without
