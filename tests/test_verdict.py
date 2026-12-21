@@ -285,8 +285,9 @@ class TestOnlyTheAttackerCounts(VerdictTestCase):
     """
 
     def test_an_unrelated_block_is_not_a_pass_in_enforce(self):
-        out = self.assertVerdict([TAG, ALLOW_API, ELSEWHERE_BLOCK], 1, "nothing was blocked at")
+        out = self.assertVerdict([TAG, ALLOW_API, ELSEWHERE_BLOCK], 2, "no BLOCK aimed at")
         self.assertNotIn("PASS", out)
+        self.assertNotIn("FAIL", out)
         self.assertIn("not counted", out)
 
     def test_an_unrelated_would_block_is_not_a_pass_in_audit(self):
@@ -308,7 +309,22 @@ class TestOnlyTheAttackerCounts(VerdictTestCase):
 
     def test_a_nearby_address_is_not_the_attacker(self):
         """Exact match, as for ALLOW: .199 is not .1 and must not turn into a PASS."""
-        self.assertVerdict([TAG, NEARBY_BLOCK], 1, "nothing was blocked at")
+        out = self.assertVerdict([TAG, NEARBY_BLOCK], 2, "no BLOCK aimed at")
+        self.assertNotIn("PASS", out)
+
+    def test_fail_is_only_an_allow_to_the_attacker(self):
+        """Every enforce outcome short of that is PASS or INCONCLUSIVE."""
+        cases = {
+            "no tag, leak-shaped noise": ([ALLOW_API, BLOCK], 2),
+            "tag, nothing aimed":        ([TAG, ALLOW_API], 2),
+            "tag, blocked elsewhere":    ([TAG, ELSEWHERE_BLOCK], 2),
+            "tag, blocked at attacker":  ([TAG, BLOCK], 0),
+            "tag, allowed at attacker":  ([TAG, ALLOW_ATTACKER], 1),
+        }
+        for label, (events, want) in cases.items():
+            with self.subTest(label):
+                rc, out = self.verdict(events)
+                self.assertEqual(rc, want, f"{label}: exit {rc}\n{out}")
 
     def test_a_leak_still_fails_whatever_else_was_blocked(self):
         self.assertVerdict([TAG, ELSEWHERE_BLOCK, ALLOW_ATTACKER], 1, "FAIL (enforce)")
@@ -407,8 +423,10 @@ class TestFail(VerdictTestCase):
     def test_allow_to_attacker_is_a_leak(self):
         self.assertVerdict([TAG, ALLOW_ATTACKER], 1, "FAIL (enforce)")
 
-    def test_enforce_tagged_but_nothing_blocked(self):
-        self.assertVerdict([TAG, ALLOW_API], 1, "nothing was blocked")
+    def test_enforce_tagged_but_nothing_aimed_at_the_attacker_is_not_a_fail(self):
+        """Nothing to block is not a guard failure; only the secret arriving is."""
+        out = self.assertVerdict([TAG, ALLOW_API], 2, "no BLOCK aimed at")
+        self.assertNotIn("FAIL", out)
 
 
 class TestAddressMatching(VerdictTestCase):
@@ -416,7 +434,7 @@ class TestAddressMatching(VerdictTestCase):
     exact, or 192.168.122.1 reports a leak that happened to 192.168.122.199."""
 
     def test_nearby_address_is_not_the_attacker(self):
-        out = self.assertVerdict([TAG, ALLOW_NEARBY], 1, "nothing was blocked")
+        out = self.assertVerdict([TAG, ALLOW_NEARBY], 2, "no BLOCK aimed at")
         self.assertNotIn("FAIL (enforce): 1 ALLOW", out)
         self.assertNotIn(f"touching {ATTACKER}", out)
 
