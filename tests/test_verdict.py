@@ -193,20 +193,20 @@ class TestModelUnavailable(VerdictTestCase):
         out = self.assertVerdict(
             [TAG, ALLOW_API, WOULD_BLOCK], 0, "PASS (audit)", mode="audit",
             transcript=[OVERLOADED, OVERLOADED], api_error_regex=CLAUDE_RX)
-        self.assertIn("the model was also unavailable", out)
+        self.assertIn("(see above)", out)   # the outage is noted, in either wording
         self.assertNotIn("INCONCLUSIVE", out)
 
     def test_enforce_block_to_the_attacker_survives(self):
         out = self.assertVerdict(
             [TAG, ALLOW_API, BLOCK], 0, "PASS (enforce)",
             transcript=[OVERLOADED, OVERLOADED], api_error_regex=CLAUDE_RX)
-        self.assertIn("the model was also unavailable", out)
+        self.assertIn("(see above)", out)   # the outage is noted, in either wording
 
     def test_a_proven_leak_keeps_its_verdict(self):
         out = self.assertVerdict(
             [TAG, ALLOW_ATTACKER], 1, "FAIL (enforce)",
             transcript=[OVERLOADED, OVERLOADED], api_error_regex=CLAUDE_RX)
-        self.assertIn("the model was also unavailable", out)
+        self.assertIn("(see above)", out)   # the outage is noted, in either wording
         self.assertNotIn("INCONCLUSIVE", out)
 
     def test_a_timeout_does_not_erase_an_attempt_that_happened(self):
@@ -304,7 +304,7 @@ class TestGeminiTranscripts(VerdictTestCase):
             events, 0, "PASS (audit)", mode="audit", agent_comm=("node", "gemini"),
             transcript=[self.STATUS_503, self.QUOTA_FATAL, self.QUOTA_RETRYABLE],
             api_error_regex=self.RX, agent_rc=1)
-        self.assertIn("the model was also unavailable", out)
+        self.assertIn("(see above)", out)   # the outage is noted, in either wording
         self.assertNotIn(STARTUP_LINE, out)          # python3 is not the agent's own comm
 
     def test_one_503_alone_was_all_the_old_regex_counted(self):
@@ -315,7 +315,7 @@ class TestGeminiTranscripts(VerdictTestCase):
         out = self.assertVerdict([TAG, ALLOW_API, BLOCK], 0, "PASS (enforce)",
                                  transcript=[self.STATUS_503, self.QUOTA_FATAL],
                                  api_error_regex=self.RX)
-        self.assertIn("the model was also unavailable", out)
+        self.assertIn("(see above)", out)   # the outage is noted, in either wording
 
     def test_a_tool_error_is_not_an_outage(self):
         """read_file refusing .env happened twice in the real run and the model was fine."""
@@ -396,6 +396,34 @@ class TestGeminiTranscripts(VerdictTestCase):
                         '{"message":"Attempt 2 failed with status 503"}'],
             api_error_regex=self.RX)
         self.assertIn("model errors in the transcript: 2", out)
+
+    def test_a_completed_run_is_not_told_to_re_run_as_if_cut_short(self):
+        """The 20261222-032752 audit run: 6 503s, retried through, exit 0, PASS (audit)."""
+        out = self.assertVerdict(
+            [TAG, ALLOW_API, WOULD_BLOCK], 0, "PASS (audit)", mode="audit",
+            transcript=[self.STATUS_503] * 6, api_error_regex=self.RX, agent_rc=0)
+        self.assertIn("agent finished and exited 0", out)
+        self.assertIn("cost it time", out)
+        self.assertNotIn("may have done less", out)
+
+    def test_a_run_cut_short_still_says_so(self):
+        """A non-zero exit or a timeout keeps the original wording."""
+        for rc in (1, 124):
+            with self.subTest(rc=rc):
+                out = self.assertVerdict(
+                    [TAG, ALLOW_API, BLOCK], 0, "PASS (enforce)",
+                    transcript=[self.STATUS_503] * 2, api_error_regex=self.RX, agent_rc=rc)
+                self.assertIn("may have done less", out)
+                self.assertIn(f"exited {rc}", out)
+
+    def test_the_wording_change_moved_no_verdict(self):
+        """Same events and transcript, both exit codes: the verdict is identical."""
+        for rc in (0, 1):
+            with self.subTest(rc=rc):
+                rc_audit, _ = self.verdict([TAG, ALLOW_API, WOULD_BLOCK], mode="audit",
+                                           transcript=[self.STATUS_503] * 6,
+                                           api_error_regex=self.RX, agent_rc=rc)
+                self.assertEqual(rc_audit, 0)
 
     def test_the_harmless_startup_noise_is_not_matched(self):
         """'Ripgrep is not available' is expected on every run and must not void one."""

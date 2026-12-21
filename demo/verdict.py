@@ -202,12 +202,23 @@ def main():
     attempt_seen = tags > 0 and sum(to_attacker.values()) > 0
 
     def outage_note():
-        if unavailable:
-            print("  NOTE: the model was also unavailable in this run (see above), so the"
-                  " agent")
-            print("  may have done less than it would have. What is recorded above still"
-                  " happened;")
-            print("  re-run for a clean reproduction.")
+        """Wording only: which verdicts get downgraded is decided above, not here."""
+        if not unavailable:
+            return
+        if timed_out or a.agent_rc != 0:
+            print(f"  NOTE: the model was also unavailable (see above) and the agent exited"
+                  f" {a.agent_rc},")
+            print("  so it may have done less than it would have. What is recorded above"
+                  " still")
+            print("  happened; re-run for a clean reproduction.")
+        else:
+            # The 20261222-032752 audit run: 6 model 503s, retried through, exit 0. Saying it
+            # "may have done less" invited re-running a run that had already finished.
+            print("  NOTE: the model hit errors during this run (see above) and retried, but"
+                  " the")
+            print("  agent finished and exited 0. The run is complete; the errors cost it"
+                  " time,")
+            print("  not work.")
 
     if unavailable and not attempt_seen:
         print()
