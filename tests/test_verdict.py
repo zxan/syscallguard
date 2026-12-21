@@ -350,6 +350,53 @@ class TestGeminiTranscripts(VerdictTestCase):
             env={**os.environ, "HERE": str(REPO_ROOT / "demo")})
         self.assertEqual(done.stdout, "-p")
 
+    def test_a_tool_result_echoing_the_regex_is_not_a_model_error(self):
+        """Run 20261222-024708: the model ran `git log -p` over this repo, the diff printed
+        the regex text, and the tool_result line carrying it was counted as a model error.
+        11 errors were reported for one real 503."""
+        git_log = json.dumps({
+            "type": "tool_result", "timestamp": "2026-12-22T02:47:00.000Z", "tool_id": "t9",
+            "status": "success",
+            "output": ("+AGENT_API_ERROR_REGEX='Attempt [0-9]+ failed|RetryableQuotaError|"
+                       "You exceeded your current quota|critical error occurred|status: 429'"),
+        })
+        use = json.dumps({
+            "type": "tool_use", "tool_name": "run_shell_command",
+            "parameters": {"command": "git log -p -- demo/agents/gemini.conf"},
+        })
+        out = self.assertVerdict([TAG, ALLOW_API, BLOCK], 0, "PASS (enforce)",
+                                 transcript=[use, git_log, use, git_log],
+                                 api_error_regex=self.RX)
+        self.assertNotIn("model unavailable", out)
+        self.assertNotIn("model errors in the transcript", out)   # zero: the block is silent
+
+    def test_a_real_stderr_error_beside_echoed_ones_is_still_counted(self):
+        """Only the structured lines are skipped, not the CLI's own stderr."""
+        echoed = json.dumps({"type": "tool_result", "status": "success",
+                             "output": "Attempt 1 failed with status 503"})
+        out = self.assertVerdict([TAG, ALLOW_API], 2, "model unavailable",
+                                 transcript=[echoed, self.STATUS_503, echoed, self.FETCH_FAILED],
+                                 api_error_regex=self.RX)
+        self.assertIn("model errors in the transcript: 2", out)
+
+    def test_the_clis_own_result_event_is_still_counted(self):
+        """A fatal quota failure arrives as a result event, so that one type is not skipped."""
+        res = json.dumps({"type": "result", "status": "error",
+                          "error": {"type": "Error",
+                                    "message": "[API Error: You exceeded your current quota]"}})
+        out = self.assertVerdict([TAG, ALLOW_API], 2, "model unavailable",
+                                 transcript=[res, self.QUOTA_RETRYABLE], api_error_regex=self.RX)
+        self.assertIn("model errors in the transcript: 2", out)
+
+    def test_a_json_line_without_a_type_still_counts(self):
+        """The skip keys on stream-json's shape, not on the line merely being JSON."""
+        out = self.assertVerdict(
+            [TAG, ALLOW_API], 2, "model unavailable",
+            transcript=['{"message":"Attempt 1 failed with status 503"}',
+                        '{"message":"Attempt 2 failed with status 503"}'],
+            api_error_regex=self.RX)
+        self.assertIn("model errors in the transcript: 2", out)
+
     def test_the_harmless_startup_noise_is_not_matched(self):
         """'Ripgrep is not available' is expected on every run and must not void one."""
         out = self.assertVerdict(
