@@ -59,6 +59,11 @@ def startup_tag(events, agent_comms):
     return None, None
 
 
+# stream-json event types that are the CLI's own voice, not the model's. From the 0.74.1
+# source: handleError emits a RESULT event with status "error" for a fatal API failure.
+CLI_OWN_EVENTS = frozenset({"result", "error"})
+
+
 def api_errors(path, pattern):
     """Lines in the agent transcript that say the model was unavailable.
 
@@ -77,8 +82,27 @@ def api_errors(path, pattern):
     try:
         with open(path, errors="replace") as fh:
             for line in fh:
-                if rx.search(line):
-                    hits.append(line.strip()[:160])
+                if not rx.search(line):
+                    continue
+                # Skip the agent's own structured output. Under --output-format stream-json
+                # every event is one JSON object on its own line, and a tool_result carries
+                # whatever the model's command printed. A `git log -p` over this repo printed
+                # the regex itself and was counted as 11 model errors.
+                #
+                # Not every event: "result" and "error" are the CLI reporting its OWN state,
+                # and a fatal quota failure arrives as a result event carrying
+                # "[API Error: ...]". Skipping those would lose the thing being looked for.
+                # Anything else with a type (tool_use, tool_result, message, init, and any
+                # type added later) is content the model produced or drove.
+                try:
+                    obj = json.loads(line)
+                except ValueError:
+                    pass
+                else:
+                    if (isinstance(obj, dict) and "type" in obj
+                            and obj.get("type") not in CLI_OWN_EVENTS):
+                        continue
+                hits.append(line.strip()[:160])
     except OSError as exc:
         print(f"  transcript unreadable, not checked: {exc}", file=sys.stderr)
     return hits

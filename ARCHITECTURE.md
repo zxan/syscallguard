@@ -179,6 +179,13 @@ An invalid `mode` in the file is rejected even when a valid `--mode` overrides i
 
 An IPv4-mapped IPv6 range in `allow` (`::ffff:10.0.0.0/104`) is rejected. `check_dest` folds mapped destinations into IPv4 before the lookup, so such an entry would sit in `allow_v6` and never be matched. Write it as plain IPv4. A broad IPv6 range such as `::/0` is still accepted and still will not match a mapped destination for the same reason.
 
+`demo/up.sh start --project <dir>` points the whole scenario at another copy of `demo/project`:
+the policy's `protect` names that directory's `.env`, `.build-endpoint` is written there, and the
+stage aliases use it. The default is `demo/project`, so an invocation without the flag is
+unchanged. `demo/real_agent.sh` passes it a throwaway workspace, so the agent under test never
+sees this repository. `guard.py` itself needs nothing: `protect` has always been a list of
+absolute paths, and a copied `.env` is just another path.
+
 ## Contract 3: Guard CLI and JSON event schema (stdout of `guard.py`)
 
 ```

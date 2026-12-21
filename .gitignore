@@ -40,3 +40,6 @@ runs/
 # bench_overhead.py run -o <name>.json (off.json, on.json, ...). policy/ and demo/ JSON
 # are not matched: this is anchored to the repo root.
 /*.json
+
+# Serena: a local tool's per-project config and memories, each developer's own
+.serena/
