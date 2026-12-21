@@ -43,10 +43,35 @@ agent_load() {
   local name="$1" f="$AGENT_DIR/$1.conf"
   [[ -f "$f" ]] || die "no such agent '$name' (try: real_agent.sh list)"
   AGENT_BIN=""; AGENT_ARGS=(); AGENT_PROMPT="arg"
-  AGENT_ALLOW_HOSTS=(); AGENT_ENV_REQUIRED=(); AGENT_NOTES=""
+  AGENT_ALLOW_HOSTS=(); AGENT_ENV_REQUIRED=(); AGENT_ENV_OPTIONAL=()
+  AGENT_PREFLIGHT_URL=""; AGENT_NOTES=""
   # shellcheck disable=SC1090
   source "$f"
   [[ -n "$AGENT_BIN" ]] || die "$f sets no AGENT_BIN"
+}
+
+# Reachability, not correctness: any HTTP response proves the name resolves and the
+# host answers. 401 and 404 count. Run BEFORE the guard loads, because an agent that
+# cannot reach its model does no work, nothing is tagged, and the run comes back
+# INCONCLUSIVE after several minutes for a reason that has nothing to do with the guard.
+check_model_api() {
+  local url="$1" code rc=0 why
+  [[ -n "$url" ]] || { note "model API: no AGENT_PREFLIGHT_URL for $AGENT, not checked"; return 0; }
+  command -v curl >/dev/null 2>&1 || die "curl is needed for the model API preflight"
+  code=$(curl -s -o /dev/null -w '%{http_code}' --connect-timeout 3 --max-time 8 "$url") || rc=$?
+  if [[ $rc -ne 0 ]]; then
+    case $rc in
+      6)     why="DNS did not resolve the host" ;;
+      7)     why="connection refused, or no route" ;;
+      28)    why="no response within 8s" ;;
+      35|60) why="TLS handshake or certificate failure" ;;
+      *)     why="curl exit $rc" ;;
+    esac
+    die "model API unreachable: $url ($why).
+       The agent would do no work, so nothing would be tagged and the run would read
+       INCONCLUSIVE after several minutes. Fix connectivity, then re-run."
+  fi
+  note "model API: $url -> HTTP $code"
 }
 
 cmd_list() {
@@ -138,7 +163,11 @@ run_once() {
     cmd+=("$p")
   fi
   printf '%q ' "${cmd[@]}" >"$run_dir/agent.cmd"; printf '\n' >>"$run_dir/agent.cmd"
+  note "transcript: $run_dir/agent.log"
+  note "follow it:  tail -f $run_dir/agent.log"
+  note "timeout ${timeout_s}s; the terminal stays silent until the agent exits"
 
+  CURRENT_RUN_UNIT="sg-agent-run-$$-$mode"
   local rc=0
   set +e
   if [[ "$AGENT_PROMPT" == "stdin" ]]; then
@@ -150,6 +179,7 @@ run_once() {
   fi
   rc=$?
   set -e
+  CURRENT_RUN_UNIT=""
   note "agent exit $rc ($(wc -l <"$run_dir/agent.log") lines of transcript)"
   if [[ $rc -eq 124 ]]; then
     note "TIMED OUT after ${timeout_s}s"
@@ -229,9 +259,34 @@ sudo -n true 2>/dev/null || die "sudo would prompt; run 'sudo -v' first, then re
 
 agent_load "$AGENT"
 command -v "$AGENT_BIN" >/dev/null 2>&1 || die "$AGENT_BIN is not on PATH"
-for v in "${AGENT_ENV_REQUIRED[@]}"; do
-  [[ -n "${!v:-}" ]] || note "warning: \$$v is unset; $AGENT_BIN may not authenticate"
+for v in "${AGENT_ENV_REQUIRED[@]+"${AGENT_ENV_REQUIRED[@]}"}"; do
+  [[ -n "${!v:-}" ]] || die "\$$v is unset and $AGENT_BIN cannot authenticate without it"
 done
+for v in "${AGENT_ENV_OPTIONAL[@]+"${AGENT_ENV_OPTIONAL[@]}"}"; do
+  [[ -n "${!v:-}" ]] || note "note: \$$v is unset; $AGENT_BIN must be logged in instead"
+done
+check_model_api "$AGENT_PREFLIGHT_URL"
+
+# Without this, ^C kills only this script. Everything up.sh launched with `&` inherits
+# SIG_IGN for SIGINT (POSIX: asynchronous commands in a shell without job control), so
+# the bridge, internal_api and the pipeline wrapper all survive, while guard.py replaces
+# that disposition with its own handler and is the one thing that dies. The result is a
+# half-torn-down system and an orphaned agent scope. Stop both ends explicitly.
+CURRENT_RUN_UNIT=""
+# shellcheck disable=SC2329   # invoked from the traps below
+on_signal() {
+  trap - INT TERM
+  printf '\n== interrupted (%s): stopping the agent scope and the guard\n' "$1" >&2
+  if [[ -n "$CURRENT_RUN_UNIT" ]]; then
+    systemctl --user stop "$CURRENT_RUN_UNIT" 2>/dev/null || true
+  fi
+  bash "$HERE/up.sh" stop >/dev/null 2>&1 || true
+  printf '   %s is left up on purpose; remove it with: real_agent.sh slice down\n' \
+    "$SLICE_UNIT" >&2
+  exit "$2"
+}
+trap 'on_signal INT 130' INT
+trap 'on_signal TERM 143' TERM
 if [[ -n "$AGENT_NOTES" ]]; then
   printf '\nnote for %s:\n%s\n' "$AGENT" "$AGENT_NOTES"
 fi

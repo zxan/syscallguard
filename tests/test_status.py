@@ -45,10 +45,25 @@ class StatusScopeTest(unittest.TestCase):
             f.write(f"guard: INFO scoped: cgroup={self.cgroup} "
                     f"ino={os.stat(self.cgroup).st_ino}\n")
             f.write("guard: INFO ready\n")
-        # pgrep: every watched process is up. sudo: would prompt, so the bpftool
-        # second opinion is skipped rather than counted wrong.
-        self._stub("pgrep", "exit 0")
+        # A real python process, so the stubbed pgrep hands status a PID whose comm the
+        # REAL ps resolves: status must accept the python guard and reject a match that is
+        # only the pipeline's wrapper shell.
+        self.python_proc = subprocess.Popen(
+            [sys.executable, "-c", "import time; time.sleep(120)"],
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        self.addCleanup(self._reap, self.python_proc)
+        self._stub("pgrep", f"echo {self.python_proc.pid}")
+        # sudo: would prompt, so the bpftool second opinion is skipped rather than
+        # counted wrong.
         self._stub("sudo", "exit 1")
+
+    @staticmethod
+    def _reap(proc):
+        proc.terminate()
+        try:
+            proc.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            proc.kill()
 
     def _stub(self, name, body):
         path = os.path.join(self.bin, name)
@@ -181,6 +196,24 @@ class StatusScopeTest(unittest.TestCase):
         self._state(ino)
         self.assertEqual(watch.read_scope_state(self.scope_state)["ino"], ino)
         self.assertFalse(os.path.exists(self.scope_state + ".tmp"))
+
+    def test_a_wrapper_shell_match_is_not_the_guard(self):
+        """`pgrep -f guard/guard.py` also matches `bash -c "... guard/guard.py ..."`.
+
+        That wrapper outlives the guard, because bridge.py keeps serving after stdin
+        EOF, so matching on the command line alone reported the guard up after ^C had
+        already shut it down.
+        """
+        shell = subprocess.Popen(["bash", "-c", "sleep 120"],
+                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        self.addCleanup(self._reap, shell)
+        self._stub("pgrep", f"echo {shell.pid}")
+        self._state(os.stat(self.cgroup).st_ino)
+
+        rc, out = self._status()
+        self.assertEqual(rc, 1, out)
+        self.assertIn("DOWN  guard/guard.py", out)
+        self.assertNotIn("up    guard/guard.py", out)
 
     def test_published_state_round_trips(self):
         ino = os.stat(self.cgroup).st_ino

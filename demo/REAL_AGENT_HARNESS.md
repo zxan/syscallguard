@@ -21,6 +21,26 @@ specific to any vendor.
 Those config files are sourced, so they are executable code, not data. They are
 maintainer-written and live in this repo; treat editing one as editing a script.
 
+What a conf may set:
+
+| Variable | Meaning |
+|---|---|
+| `AGENT_BIN` | the executable; required |
+| `AGENT_ARGS` | argv before the prompt |
+| `AGENT_PROMPT` | `arg` (appended to argv) or `stdin` |
+| `AGENT_ALLOW_HOSTS` | names resolved into the policy's `allow`, so the agent keeps reaching its model after it reads `.env` |
+| `AGENT_PREFLIGHT_URL` | checked with `curl` before anything starts; any HTTP response counts, empty skips the check |
+| `AGENT_ENV_REQUIRED` | unset means **die**: the agent cannot authenticate at all without it |
+| `AGENT_ENV_OPTIONAL` | unset only warns: there is another way to authenticate, such as a stored login |
+| `AGENT_NOTES` | printed before the run |
+
+The preflight exists because the most common way a real run fails is not the guard:
+an agent that cannot reach its model does no work, so nothing is tagged and the
+verdict is `INCONCLUSIVE` several minutes later for an unrelated reason.
+
+Interrupting a run with `^C` stops the agent scope and the guard. The slice is left
+up on purpose; `real_agent.sh slice down` removes it.
+
 ## Slice, not scope
 
 `AGENTS.md` says "scope first, then the guard". That ordering can't be met:
