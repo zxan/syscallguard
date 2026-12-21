@@ -89,18 +89,19 @@ status() {
   # guard.py checks every probe attached before it reports ready and exits 3 if one did not,
   # so a ready guard is the authority on the hooks being live. bpftool is a second opinion on
   # the kernel side; when sudo would prompt we simply do not have it, which is not a fault.
-  # A log state, not a health claim: guard.err keeps the whole run, so after a shutdown
-  # the ready line is still in there. Printed as "last log state" so it cannot be read as
-  # contradicting a DOWN above it.
-  if grep -q 'shutting down' "$LOG/guard.err" 2>/dev/null; then
-    echo "  guard log: reported ready, then shut down"
-    rc=1
-  elif grep -q 'ready' "$LOG/guard.err" 2>/dev/null; then
-    echo "  guard log: reported ready, no shutdown line"
-  else
-    echo "  guard log: never reported ready"
-    rc=1
-  fi
+  # A log state, not a health claim: guard.err holds the whole run, so the ready line is
+  # still there after a shutdown, and printing it as health read as a contradiction next
+  # to a DOWN above. Take the LAST transition rather than asking whether a word appears
+  # anywhere: the guard opens this log in append mode, so an untruncated restart would
+  # read as shut down. `start` does truncate it, but status must not depend on that.
+  local last
+  last=$(grep -oE 'ready: mode=|signal [0-9]+: shutting down' "$LOG/guard.err" 2>/dev/null \
+         | tail -1 || true)
+  case "$last" in
+    *"shutting down") echo "  guard log: last state is SHUT DOWN"; rc=1 ;;
+    "ready: mode=")   echo "  guard log: last state is ready" ;;
+    *)                echo "  guard log: never reported ready"; rc=1 ;;
+  esac
   if sudo -n true 2>/dev/null; then
     n=$(sudo -n bpftool prog list 2>/dev/null | grep -cE 'lsm  name (file_open|socket_connect|socket_sendmsg)' || true)
     echo "  LSM programs loaded: $n (expect 3)"

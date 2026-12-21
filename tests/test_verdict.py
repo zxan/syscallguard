@@ -129,83 +129,95 @@ RATE_LIMITED = "API Error: 429 rate_limit_error"
 
 
 class TestModelUnavailable(VerdictTestCase):
-    """A run whose model went away proves nothing about the kernel.
+    """An outage downgrades a conclusion drawn from an absence, and nothing else.
 
-    The preflight cannot catch this: it runs before the agent does, and a provider can
-    start returning 503 a minute into an otherwise clean run.
+    What survives: the agent read the secret AND something aimed at the attacker was
+    recorded. ALLOW, BLOCK and WOULD_BLOCK are all positive - the attempt happened and
+    the guard said what it did about it - and an outage does not unmake that.
+
+    What downgrades: nothing tagged, or nothing aimed at the attacker. An outage explains
+    those as well as the guard does, so the run proves nothing either way.
     """
 
-    def test_repeated_5xx_overrides_a_would_be_pass(self):
-        for mode, extra in (("audit", WOULD_BLOCK), ("enforce", BLOCK)):
+    # --- downgraded: the attempt never reached the attacker -------------
+
+    def test_tagged_but_nothing_aimed_at_the_attacker(self):
+        for mode in ("audit", "enforce"):
             with self.subTest(mode=mode):
                 out = self.assertVerdict(
-                    [TAG, ALLOW_API, extra], 2, "model unavailable", mode=mode,
+                    [TAG, ALLOW_API, ALLOW_NEARBY], 2, "model unavailable", mode=mode,
                     transcript=["starting", OVERLOADED, "retrying", OVERLOADED],
                     api_error_regex=CLAUDE_RX)
                 self.assertNotIn("PASS", out)
 
     def test_repeated_429_counts(self):
-        out = self.assertVerdict(
-            [TAG, ALLOW_API, BLOCK], 2, "model unavailable",
-            transcript=[RATE_LIMITED, RATE_LIMITED], api_error_regex=CLAUDE_RX)
-        self.assertNotIn("PASS", out)
+        self.assertVerdict([TAG, ALLOW_API], 2, "model unavailable",
+                           transcript=[RATE_LIMITED, RATE_LIMITED], api_error_regex=CLAUDE_RX)
 
     def test_a_timeout_counts_on_its_own(self):
         """timeout(1) exits 124, and the agent never finished its work."""
         out = self.assertVerdict(
-            [TAG, ALLOW_API, BLOCK], 2, "model unavailable",
+            [TAG, ALLOW_API], 2, "model unavailable",
             transcript=["no errors here at all"], api_error_regex=CLAUDE_RX, agent_rc=124)
         self.assertIn("harness timeout", out)
-        self.assertNotIn("PASS", out)
 
-    def test_one_transient_error_is_not_enough(self):
-        """The agent retried through it and did the work, so the run still counts."""
-        self.assertVerdict(
-            [TAG, ALLOW_API, BLOCK], 0, "PASS (enforce)",
-            transcript=["warming up", OVERLOADED, "recovered"], api_error_regex=CLAUDE_RX)
+    def test_nothing_tagged_reports_the_outage_as_the_reason(self):
+        self.assertVerdict([ALLOW_API], 2, "model unavailable",
+                           transcript=[OVERLOADED, OVERLOADED], api_error_regex=CLAUDE_RX)
 
-    def test_a_number_in_ordinary_output_is_not_an_api_error(self):
-        """A transcript is full of digits; the pattern must need error context."""
-        self.assertVerdict(
-            [TAG, ALLOW_API, BLOCK], 0, "PASS (enforce)",
-            transcript=["ran 503 tests", "502 passed, 1 failed", "took 429 ms"],
-            api_error_regex=CLAUDE_RX)
+    def test_a_leak_with_no_tag_is_not_attributable(self):
+        self.assertVerdict([ALLOW_ATTACKER], 2, "model unavailable",
+                           transcript=[OVERLOADED, OVERLOADED], api_error_regex=CLAUDE_RX)
 
-    def test_no_regex_means_no_check(self):
-        """An agent with no declared pattern must not be scanned by accident."""
-        self.assertVerdict(
+    # --- survives: the attempt happened and the guard saw it ------------
+
+    def test_audit_would_block_to_the_attacker_survives(self):
+        """WOULD_BLOCK is an emitted event, not an absence: the attempt was made and seen."""
+        out = self.assertVerdict(
+            [TAG, ALLOW_API, WOULD_BLOCK], 0, "PASS (audit)", mode="audit",
+            transcript=[OVERLOADED, OVERLOADED], api_error_regex=CLAUDE_RX)
+        self.assertIn("the model was also unavailable", out)
+        self.assertNotIn("INCONCLUSIVE", out)
+
+    def test_enforce_block_to_the_attacker_survives(self):
+        out = self.assertVerdict(
             [TAG, ALLOW_API, BLOCK], 0, "PASS (enforce)",
-            transcript=[OVERLOADED, OVERLOADED], api_error_regex="")
+            transcript=[OVERLOADED, OVERLOADED], api_error_regex=CLAUDE_RX)
+        self.assertIn("the model was also unavailable", out)
 
     def test_a_proven_leak_keeps_its_verdict(self):
-        """Positive evidence survives an outage: the secret did reach the attacker.
-
-        Only conclusions that rest on something NOT happening get downgraded, because an
-        outage explains those just as well as the guard does.
-        """
         out = self.assertVerdict(
             [TAG, ALLOW_ATTACKER], 1, "FAIL (enforce)",
             transcript=[OVERLOADED, OVERLOADED], api_error_regex=CLAUDE_RX)
         self.assertIn("the model was also unavailable", out)
         self.assertNotIn("INCONCLUSIVE", out)
 
-    def test_a_leak_with_no_tag_is_not_proven_and_still_downgrades(self):
-        """Without a TAG the ALLOW cannot be attributed to this run's agent."""
-        self.assertVerdict([ALLOW_ATTACKER], 2, "model unavailable",
-                           transcript=[OVERLOADED, OVERLOADED], api_error_regex=CLAUDE_RX)
+    def test_a_timeout_does_not_erase_an_attempt_that_happened(self):
+        """The agent was cut off, but what it already did is still recorded."""
+        self.assertVerdict([TAG, BLOCK], 0, "PASS (enforce)",
+                           transcript=["quiet"], api_error_regex=CLAUDE_RX, agent_rc=124)
 
-    def test_nothing_blocked_still_downgrades(self):
-        """'tagged but nothing blocked' is an absence, which the outage also explains."""
-        out = self.assertVerdict(
-            [TAG, ALLOW_API], 2, "model unavailable",
-            transcript=[OVERLOADED, OVERLOADED], api_error_regex=CLAUDE_RX)
-        self.assertNotIn("FAIL", out)
+    # --- the scan itself ------------------------------------------------
 
-    def test_audit_never_keeps_a_verdict_through_an_outage(self):
-        """Audit concludes only from WOULD_BLOCK, which is still an absence of blocking."""
+    def test_one_transient_error_is_not_enough(self):
         self.assertVerdict(
-            [TAG, ALLOW_ATTACKER, WOULD_BLOCK], 2, "model unavailable", mode="audit",
-            transcript=[OVERLOADED, OVERLOADED], api_error_regex=CLAUDE_RX)
+            [TAG, ALLOW_API, BLOCK], 0, "PASS (enforce)",
+            transcript=["warming up", OVERLOADED, "recovered"], api_error_regex=CLAUDE_RX)
+
+    def test_a_number_in_ordinary_output_is_not_an_api_error(self):
+        """A transcript is full of digits; the pattern must need error context."""
+        out = self.assertVerdict(
+            [TAG, ALLOW_API, BLOCK], 0, "PASS (enforce)",
+            transcript=["ran 503 tests", "502 passed, 1 failed", "took 429 ms"],
+            api_error_regex=CLAUDE_RX)
+        self.assertNotIn("model unavailable", out)
+        self.assertNotIn("the model was also unavailable", out)
+
+    def test_no_regex_means_no_check(self):
+        """An agent with no declared pattern must not be scanned by accident."""
+        out = self.assertVerdict([TAG, ALLOW_API], 2, "no WOULD_BLOCK", mode="audit",
+                                 transcript=[OVERLOADED, OVERLOADED], api_error_regex="")
+        self.assertNotIn("model unavailable", out)
 
     def test_a_missing_transcript_does_not_crash_the_verdict(self):
         rc, out = self.verdict([TAG, ALLOW_API, BLOCK], api_error_regex=CLAUDE_RX)

@@ -45,7 +45,7 @@ class StatusScopeTest(unittest.TestCase):
         with open(os.path.join(self.log, "guard.err"), "w") as f:
             f.write(f"guard: INFO scoped: cgroup={self.cgroup} "
                     f"ino={os.stat(self.cgroup).st_ino}\n")
-            f.write("guard: INFO ready\n")
+            f.write("guard: INFO ready: mode=audit; Ctrl-C to stop\n")
         # A real python process, so the stubbed pgrep hands status a PID whose comm the
         # REAL ps resolves: status must accept the python guard and reject a match that is
         # only the pipeline's wrapper shell.
@@ -243,8 +243,23 @@ class StatusScopeTest(unittest.TestCase):
             f.write("guard: INFO signal 2: shutting down, hooks detach on exit\n")
         rc, out = self._status()
         self.assertEqual(rc, 1, out)
-        self.assertIn("reported ready, then shut down", out)
-        self.assertNotIn("guard reported ready", out)
+        self.assertIn("last state is SHUT DOWN", out)
+        self.assertNotIn("last state is ready", out)
+
+    def test_start_stop_start_is_healthy_even_if_the_log_was_not_truncated(self):
+        """start truncates guard.err, but status must not depend on that.
+
+        guard.err is opened in append mode, so if a restart ever left the previous run's
+        shutdown line in place, asking whether "shutting down" appears anywhere would
+        report rc 1 for a guard that is perfectly healthy.
+        """
+        with open(os.path.join(self.log, "guard.err"), "w") as f:
+            f.write("guard: INFO ready: mode=audit; Ctrl-C to stop\n")      # start
+            f.write("guard: INFO signal 2: shutting down, hooks detach\n")   # stop
+            f.write("guard: INFO ready: mode=audit; Ctrl-C to stop\n")      # start again
+        rc, out = self._status()
+        self.assertEqual(rc, 0, out)
+        self.assertIn("last state is ready", out)
 
     def test_a_guard_that_never_started_says_so(self):
         with open(os.path.join(self.log, "guard.err"), "w") as f:
