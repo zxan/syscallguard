@@ -102,7 +102,7 @@ This is read from the 0.74.1 source (the blocklist function was run on the real 
 matches the first real run, where both `TAG`s were `python3`. It also means a `TAG` whose
 comm is `node` or `gemini` is the CLI itself, not the model.
 
-With `--output-format stream-json` (on `feat/gemini-agent`, not yet run on the VM),
+With `--output-format stream-json` (run once on the VM, 22 Dec; the fatal 429 path under it is untested),
 `agent.log` holds one JSON object per tool call mixed in with plain stderr lines, which is
 what lets you see which commands the model ran. Plain `jq` stops at the first non-JSON line
 and prints nothing, so read it with:
