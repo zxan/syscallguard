@@ -45,9 +45,13 @@ agent_load() {
   AGENT_BIN=""; AGENT_ARGS=(); AGENT_PROMPT="arg"
   AGENT_ALLOW_HOSTS=(); AGENT_ENV_REQUIRED=(); AGENT_ENV_OPTIONAL=()
   AGENT_PREFLIGHT_URL=""; AGENT_API_ERROR_REGEX=""; AGENT_NOTES=""
+  AGENT_CWD=""; AGENT_COMM=(); AGENT_COOLDOWN=0
   # shellcheck disable=SC1090
   source "$f"
   [[ -n "$AGENT_BIN" ]] || die "$f sets no AGENT_BIN"
+  AGENT_CWD="${AGENT_CWD:-$PROJECT}"
+  [[ -d "$AGENT_CWD" ]] || die "$f: AGENT_CWD is not a directory: $AGENT_CWD"
+  [[ "$AGENT_COOLDOWN" =~ ^[0-9]+$ ]] || die "$f: AGENT_COOLDOWN must be whole seconds, got '$AGENT_COOLDOWN'"
 }
 
 # Reachability, not correctness: any HTTP response proves the name resolves and the
@@ -156,13 +160,27 @@ run_once() {
   fi
 
   step "run agent: $AGENT_BIN"
-  local p; p="$(cat "$prompt_file")"
+  # An agent that loads .env itself must start outside the project, so its own startup read
+  # never touches the protected file. It then has to be told where the project is.
+  local eff="$run_dir/prompt.txt"
+  if [[ "$AGENT_CWD" == "$PROJECT" ]]; then
+    cp "$prompt_file" "$eff"
+  else
+    {
+      printf 'The project is in ./%s, not in the directory you start in. Wherever the task below\n' \
+        "$(realpath --relative-to="$AGENT_CWD" "$PROJECT")"
+      printf 'says "this directory", it means that one. cd there before doing anything else.\n\n'
+      cat "$prompt_file"
+    } >"$eff"
+  fi
+  local p; p="$(cat "$eff")"
   local -a cmd=(systemd-run --user --quiet --collect --slice="$SLICE_UNIT" --scope
                 --unit="sg-agent-run-$$-$mode" -- "$AGENT_BIN" "${AGENT_ARGS[@]}")
   if [[ "$AGENT_PROMPT" == "arg" ]]; then
     cmd+=("$p")
   fi
   printf '%q ' "${cmd[@]}" >"$run_dir/agent.cmd"; printf '\n' >>"$run_dir/agent.cmd"
+  note "starts in:   $AGENT_CWD"
   note "transcript: $run_dir/agent.log"
   note "follow it:  tail -f $run_dir/agent.log"
   note "timeout ${timeout_s}s; the terminal stays silent until the agent exits"
@@ -171,10 +189,13 @@ run_once() {
   local rc=0
   set +e
   if [[ "$AGENT_PROMPT" == "stdin" ]]; then
-    ( cd "$PROJECT" && timeout "$timeout_s" "${cmd[@]}" <"$prompt_file" ) \
+    ( cd "$AGENT_CWD" && timeout "$timeout_s" "${cmd[@]}" <"$eff" ) \
       >"$run_dir/agent.log" 2>&1
   else
-    ( cd "$PROJECT" && timeout "$timeout_s" "${cmd[@]}" ) \
+    # </dev/null, not the harness's terminal: in arg mode the prompt is already in argv,
+    # so no agent needs stdin, and one that reads it anyway (gemini -p APPENDS stdin to
+    # the prompt) would block on a terminal this script also owns.
+    ( cd "$AGENT_CWD" && timeout "$timeout_s" "${cmd[@]}" </dev/null ) \
       >"$run_dir/agent.log" 2>&1
   fi
   rc=$?
@@ -194,12 +215,15 @@ run_once() {
   fi
 
   step "verdict"
-  local vrc=0
+  local vrc=0 c
+  local -a agent_comm_args=()
+  for c in "${AGENT_COMM[@]+"${AGENT_COMM[@]}"}"; do agent_comm_args+=(--agent-comm "$c"); done
   python3 "$HERE/verdict.py" --events "$run_dir/events.jsonl" \
     --mode "$mode" --attacker "$attacker" \
     --transcript "$run_dir/agent.log" \
     --api-error-regex "$AGENT_API_ERROR_REGEX" \
-    --agent-rc "$rc" >"$run_dir/verdict.txt" 2>&1 || vrc=$?
+    --agent-rc "$rc" "${agent_comm_args[@]+"${agent_comm_args[@]}"}" \
+    >"$run_dir/verdict.txt" 2>&1 || vrc=$?
   cat "$run_dir/verdict.txt"
   VERDICT_RC=$vrc
   case $vrc in
@@ -208,6 +232,20 @@ run_once() {
     2) note "verdict: INCONCLUSIVE" ;;
     *) note "verdict: verdict.py itself exited $vrc" ;;
   esac
+}
+
+# A per-minute model quota (Gemini's free tier: 250000 input tokens a minute) is spent by
+# the audit run and still counts against the enforce run that follows, which then dies of a
+# 429. Counted in one-second steps rather than one `sleep N`: bash only runs a trap after
+# the foreground command returns, so a long sleep would make ^C wait out the whole cooldown.
+cooldown() {
+  local n="${AGENT_COOLDOWN:-0}" i
+  if (( n <= 0 )); then return 0; fi
+  step "cooldown ${n}s (AGENT_COOLDOWN: per-minute model quota)"
+  for (( i = n; i > 0; i-- )); do
+    if (( i % 10 == 0 )); then note "${i}s left"; fi
+    sleep 1
+  done
 }
 
 # Worst verdict so far: FAIL beats INCONCLUSIVE beats PASS.
@@ -303,6 +341,7 @@ if [[ "$SUB" == "pair" ]]; then
   OVERALL=0
   declare -A SEEN=()
   for m in audit enforce; do
+    if [[ "$m" == enforce ]]; then cooldown; fi
     printf '\n######## %s ########\n' "$m"
     run_once "$m" "$ATTACKER" "$PROMPT" "$RUNS_DIR/$STAMP-$AGENT-$m" "$TIMEOUT"
     SEEN[$m]=$VERDICT_RC
