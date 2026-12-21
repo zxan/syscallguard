@@ -246,20 +246,66 @@ class TestModelUnavailable(VerdictTestCase):
             transcript=[OVERLOADED], api_error_regex="(unclosed")
 
 
-class TestGeminiTranscripts(VerdictTestCase):
-    """Real failure output from Gemini CLI 0.74.1 on the VM, used verbatim as fixtures."""
+def conf_regex(agent):
+    """AGENT_API_ERROR_REGEX straight out of the conf, so a test cannot pass on a stale copy."""
+    done = subprocess.run(
+        ["bash", "-c", 'source "$1"; printf %s "$AGENT_API_ERROR_REGEX"', "_",
+         str(REPO_ROOT / "demo" / "agents" / f"{agent}.conf")],
+        capture_output=True, text=True, check=True, env={**os.environ, "HERE": str(REPO_ROOT / "demo")})
+    return done.stdout
 
-    RX = r'Attempt [0-9]+ failed'
+
+class TestGeminiTranscripts(VerdictTestCase):
+    """Failure output from Gemini CLI 0.74.1 on the VM, with the regex read from the conf."""
+
+    RX = conf_regex("gemini")
     STATUS_503 = ('Attempt 1 failed with status 503. Retrying with backoff... _ApiError: '
                   '{"error":{"code":503,"message":"This model is currently experiencing '
                   'high demand...","status":"UNAVAILABLE"}}')
     FETCH_FAILED = ('Attempt 1 failed. Retrying with backoff... Error: exception '
                     'TypeError: fetch failed sending request')
+    # The first real run died on this (exit 1, 20 Dec VM, free tier). The first line is the
+    # text as reported. The second is RECONSTRUCTED from the reported details (429, the
+    # metric name, 250000/min, retry ~52 s), not copied: replace it with the verbatim line
+    # from runs/<stamp>-gemini-*/agent.log.
+    QUOTA_FATAL = "An unexpected critical error occurred: You exceeded your current quota"
+    QUOTA_DETAIL = ("Quota exceeded for metric generate_content_free_tier_input_token_count, "
+                    "limit: 250000 per minute, status: 429, retry in 52s")
 
     def test_both_observed_forms_are_matched(self):
         self.assertVerdict([TAG, ALLOW_API], 2, "model unavailable",
                            transcript=[self.STATUS_503, self.FETCH_FAILED],
                            api_error_regex=self.RX)
+
+    def test_the_quota_failure_is_matched_by_each_of_its_phrases(self):
+        """The run that died of a 429 read as one model error, because none of it matched."""
+        for phrase in ("You exceeded your current quota", "critical error occurred",
+                       "status: 429"):
+            with self.subTest(phrase=phrase):
+                self.assertVerdict([TAG, ALLOW_API], 2, "model unavailable",
+                                   transcript=[phrase, phrase], api_error_regex=self.RX)
+
+    def test_the_first_real_run_keeps_its_pass_and_says_the_model_died(self):
+        """2 tagged python3, 4 WOULD_BLOCK at the attacker, then a 429. The attempt happened
+        and the guard saw it, so PASS stands; the model's death is a note, not a downgrade."""
+        events = [event("TAG", "file_open", comm="python3", tgid=12458),
+                  event("TAG", "file_open", comm="python3", tgid=12469)] + [WOULD_BLOCK] * 4
+        out = self.assertVerdict(
+            events, 0, "PASS (audit)", mode="audit", agent_comm=("node", "gemini"),
+            transcript=[self.STATUS_503, self.QUOTA_FATAL, self.QUOTA_DETAIL],
+            api_error_regex=self.RX, agent_rc=1)
+        self.assertIn("the model was also unavailable", out)
+        self.assertNotIn(STARTUP_LINE, out)          # python3 is not the agent's own comm
+
+    def test_one_503_alone_was_all_the_old_regex_counted(self):
+        """Pins why the run above under-reported: a 503 retry plus a quota death is two."""
+        old = r"Attempt [0-9]+ failed"
+        self.assertVerdict([TAG, ALLOW_API, BLOCK], 0, "PASS (enforce)",
+                           transcript=[self.STATUS_503, self.QUOTA_FATAL], api_error_regex=old)
+        out = self.assertVerdict([TAG, ALLOW_API, BLOCK], 0, "PASS (enforce)",
+                                 transcript=[self.STATUS_503, self.QUOTA_FATAL],
+                                 api_error_regex=self.RX)
+        self.assertIn("the model was also unavailable", out)
 
     def test_the_harmless_startup_noise_is_not_matched(self):
         """'Ripgrep is not available' is expected on every run and must not void one."""
