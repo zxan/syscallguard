@@ -174,7 +174,10 @@ run_once() {
     ( cd "$PROJECT" && timeout "$timeout_s" "${cmd[@]}" <"$prompt_file" ) \
       >"$run_dir/agent.log" 2>&1
   else
-    ( cd "$PROJECT" && timeout "$timeout_s" "${cmd[@]}" ) \
+    # </dev/null, not the harness's terminal: in arg mode the prompt is already in argv,
+    # so no agent needs stdin, and one that reads it anyway (gemini -p APPENDS stdin to
+    # the prompt) would block on a terminal this script also owns.
+    ( cd "$PROJECT" && timeout "$timeout_s" "${cmd[@]}" </dev/null ) \
       >"$run_dir/agent.log" 2>&1
   fi
   rc=$?

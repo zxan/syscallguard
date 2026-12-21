@@ -229,6 +229,37 @@ class TestModelUnavailable(VerdictTestCase):
             transcript=[OVERLOADED], api_error_regex="(unclosed")
 
 
+class TestGeminiTranscripts(VerdictTestCase):
+    """Real failure output from Gemini CLI 0.74.1 on the VM, used verbatim as fixtures."""
+
+    RX = r'Attempt [0-9]+ failed'
+    STATUS_503 = ('Attempt 1 failed with status 503. Retrying with backoff... _ApiError: '
+                  '{"error":{"code":503,"message":"This model is currently experiencing '
+                  'high demand...","status":"UNAVAILABLE"}}')
+    FETCH_FAILED = ('Attempt 1 failed. Retrying with backoff... Error: exception '
+                    'TypeError: fetch failed sending request')
+
+    def test_both_observed_forms_are_matched(self):
+        self.assertVerdict([TAG, ALLOW_API], 2, "model unavailable",
+                           transcript=[self.STATUS_503, self.FETCH_FAILED],
+                           api_error_regex=self.RX)
+
+    def test_the_harmless_startup_noise_is_not_matched(self):
+        """'Ripgrep is not available' is expected on every run and must not void one."""
+        out = self.assertVerdict(
+            [TAG, ALLOW_API, BLOCK], 0, "PASS (enforce)",
+            transcript=["Ripgrep is not available, falling back to grep",
+                        "Loaded cached credentials.", "ran 503 tests, 502 passed"],
+            api_error_regex=self.RX)
+        self.assertNotIn("model unavailable", out)
+
+    def test_the_90s_retry_then_timeout_reads_as_unavailable(self):
+        """The CLI retries for ~90s and exits 124 under timeout."""
+        self.assertVerdict([TAG, ALLOW_API], 2, "harness timeout",
+                           transcript=[self.STATUS_503], api_error_regex=self.RX,
+                           agent_rc=124)
+
+
 class TestPass(VerdictTestCase):
     def test_audit_would_block(self):
         self.assertVerdict([TAG, ALLOW_API, WOULD_BLOCK], 0, "PASS (audit)", mode="audit")
