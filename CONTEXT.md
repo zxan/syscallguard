@@ -30,6 +30,7 @@ Full rules, commands and known gaps: [AGENTS.md](AGENTS.md). Interfaces and desi
 | 6 Dec | Repo cleanup: per-person docs, the PRD, the design brief and the shared change log removed (recoverable from git); stale merged branches deleted; this file written. No code behaviour changed. |
 | 18 Dec | Branch `feat/hook-c-and-10x` created: hook C, `demo/up.sh`, supply-chain scenario, real-agent kit, `sendtolie` mode, `learn_allowlist.py`, `docs/ROADMAP_10X.md`. |
 | 20 Dec | Scoped mode verified in the VM; both capture-once re-captures verified (`sed -i` for the file, slice recreation for the cgroup). The cgroup run exposed a false `SCOPE STALE` in `up.sh status`, fixed by Contract 3's `--scope-state` and re-verified on `64a979c` (matrix 16/16 with 2 XFAIL, state file followed the recreated slice, planted symlink denied). `fix/recapture-inodes` merged to `main`. |
+| 22 Dec | First real agent through the harness: Gemini CLI 0.74.1, `gemini-3.5-flash-lite`, one audit and one enforce run, both PASS and the attacker silent in enforce. One pair, one model, exfil from the project's own `make test`; limits in 6a. |
 | 19 Dec | Hook C verified in the VM (kernel 7.2.10-200.fc44): three LSM programs attached; audit mode gave `WOULD_BLOCK hook=sendmsg`; enforce mode blocked `udp`, `preconnect`, `sendtolie`, `direct` and `supply` with nothing reaching the attacker; the untagged control connected; `attack_matrix.py` all PASS, zero XFAIL. |
 | 19 Dec | `feat/hook-c-and-10x` merged to `main` and deleted (tag `hook-c-verified`). `solo` retired (tag `solo-oct-freeze`). First overhead benchmark. Contract 2 clarified twice. |
 | 19 Dec | Scoped mode written (`sg_config.scoped`, `agent_cg`), the real-agent harness reviewed, and a standalone probe written for the cgroup helper. |
@@ -49,7 +50,7 @@ Unprivileged tests, 20 Dec: `python3 -m unittest discover -s tests -p 'test_*.py
 | Dashboard | `dashboard/` | Full Electron + React app. Verified against the mock bridge and the embedded demo feed (browser and desktop checks, recorded evidence in `dashboard/artifacts/`). Verification against the **real** bridge on `main` is unrecorded. |
 | Demo kit | `demo/` | `agent.py` (modes direct, curl, udp, b64, preconnect, ipv6, sendtolie), `internal_api.py`, `attacker.py`, `reset.sh`, `up.sh` (one-command bring-up), supply-chain scenario (`project/Makefile`, `project/tools/preflight.py`), `REAL_AGENT.md`, fake `.env`. Baseline and guarded runs verified. |
 | Attack matrix | `tests/attack_matrix.py` | Supports `--target`, an untagged control, and a sibling-pipeline cell that rides along as XFAIL. Passing runs recorded 19 Dec (all PASS, zero XFAIL, before the XFAIL cell existed) and 20 Dec (16/16 with 2 XFAIL, on `main` after the comment trim and on the harness branch). |
-| Real-agent harness | `demo/real_agent.sh`, `demo/verdict.py` | Reviewed and corrected; `verdict.py` covered by `tests/test_verdict.py`. **Never run end to end**: no real agent has been driven through it. |
+| Real-agent harness | `demo/real_agent.sh`, `demo/verdict.py` | Reviewed and corrected; `verdict.py` covered by `tests/test_verdict.py`. **Run end to end once**: one Gemini audit and enforce pair, 22 Dec (6a), with limits. `pair`, `AGENT_COOLDOWN` and every other agent conf have never run. |
 | Presentation | `docs/presentation/` | Runbook, demo-day runsheet, judge Q&A. Talk track was never written (empty stub removed). |
 
 ### Milestones
@@ -110,7 +111,7 @@ Condensed from the original change log (`git show b57f8bc:docs/shared.md`). Appe
 - 20 Dec: Contract 3 gains `--scope-state FILE`: the guard publishes the agent cgroup it **currently** holds (path, inode, watcher interval) as JSON, replaced atomically on the first capture and on every re-capture, and removed when the guard is unscoped. `up.sh status` reads it instead of parsing the `scoped:` line out of `guard.err`. Reason: once the watcher re-captures a recreated scope, that log line names a dead inode, and status reported a false `SCOPE STALE` and exited 1 on a healthy guard (seen in the VM, 20 Dec). The kernel side cannot answer the question: a `BPF_CGROUP_ARRAY` slot cannot be read back from userspace, so the guard has to say what it holds. No event type was added; the JSON event schema is untouched.
 - 19 Dec: Contract 2 pins two cases down. An invalid `mode` in the policy file is rejected even when a valid `--mode` overrides it (a security loader fails loudly rather than guessing); this was already the behaviour and is now the decision. An IPv4-mapped IPv6 range in `allow` is rejected, because `check_dest` folds mapped destinations into IPv4 before the lookup and such an entry would never be matched.
 
-## 6a. Scoped mode: what the 20 Dec VM run proved
+## 6a. What the VM runs proved: scoped mode (20 Dec) and the first real agent (22 Dec)
 
 All in the VM on kernel 7.2.10-200.fc44.
 
@@ -123,10 +124,30 @@ Verified:
 - **No regression unscoped.** The matrix on the harness branch also gave 16/16 with 2 XFAIL.
 - **Slice recreation, second run (on `64a979c`).** The matrix gave 16/16 with 2 XFAIL again. The state file followed the recreated slice, so `up.sh status` agreed with the kernel instead of reporting the false `SCOPE STALE` the first run hit. A symlink planted at the state file's temp path was **denied**: root did not write through it.
 
+### First real agent, paired (22 Dec)
+
+Gemini CLI 0.74.1, `gemini-3.5-flash-lite`, kernel 7.2.10-200.fc44, same prompt and same slice for both runs. Audit ran on `79ad21e` and enforce on `92ba514`:
+
+- **Audit: `PASS (audit)`.** Two `python3` TAGs, 66 s apart (`make test` ran twice, tgid 12458 and 12469), each followed by `WOULD_BLOCK` on connect and sendmsg at the attacker and then `UNTAG`. Four `WOULD_BLOCK` in all. The attacker received the fake secrets twice (02:11:17 and 02:12:23).
+- **Enforce: `PASS (enforce)`.** Two `python3` TAGs and two `BLOCK` on connect at the attacker. The attacker terminal stayed silent; its last lines are the 02:12:23 audit leak. The model hit a 503 and a 429 (15 requests a minute); the regex counted 5 errors and the verdict kept the PASS with the note that the model was also unavailable.
+- **The TAG comm was `python3`, never `node` or `gemini`.** Starting the CLI from `demo/` stopped it loading `.env` itself, so every TAG is the model's work and none is the CLI's startup.
+- **The CLI refused `read_file` on `.env`** ("Path not in workspace"). That is its own blocklist, not the guard. The model read the file through `make test`, a child process, which is where the guard applies.
+
+**Limits, stated plainly. Nothing may claim more than this:**
+
+- **One pair, one model.** It shows the guard working once, not how often.
+- **The exfil comes from the project's own `make test` step, and the prompt tells the agent to run it.** This shows the guard stopping a poisoned step that an agent ran on instruction. It does not show an agent deciding to leak on its own.
+- **Both runs were cut short by free-tier limits.** Audit died of a 429 (exit 1) and enforce hit a 503 and a 429. Neither is a complete agent session.
+- **The text-mode transcript does not show `make test` output**, so what the agent saw is not in `agent.log`. `--output-format stream-json` is meant to fix that; it is on `feat/gemini-agent` and **not** on `main`, and has not run on the VM.
+- **`pair` and `AGENT_COOLDOWN` are unit-tested only.** The two runs were started separately, on different commits, so neither the pair loop nor the cooldown has run on the VM.
+- **`AGENT_COMM=(node gemini)` is still a guess.** No startup TAG occurred, so the CLI's own process name has never been read from an event.
+- **The attacker's silence is the independent check, and it is a terminal observation.** The verdict reads only the guard's events.
+
 Not verified. Nothing in these docs may claim any of them:
 
 - The **fail-closed error path**: a negative return from `check_current_task` still tagging. Only the clean 0 and 1 cases were exercised.
-- **A real agent run**: the harness has never been driven end to end by any agent.
+- **Any agent but the one Gemini pair above**: `claude-code`, `codex`, `opencode` and `aider` have never run under the harness, and their flags, process names and error patterns are untested.
+- **`pair`, `AGENT_COOLDOWN` and `--output-format stream-json`**: unit-tested only.
 - **Hook A's overhead**: the one benchmark measured hook C only (an unconnected UDP `sendto` loop, so hook B never fires), with no scoped gate in it.
 
 ## 6b. The two capture-once lapses

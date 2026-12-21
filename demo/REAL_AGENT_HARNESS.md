@@ -117,8 +117,9 @@ unit's `ControlGroup`, so it gets the real path either way.
 
 Scoped mode loads and tags correctly on 7.2.10-200.fc44, verified 20 Dec
 (CONTEXT.md 6a), including the subtree match this layout depends on: a `cat` in a
-child scope of the slice is tagged. What is still unproven is this harness, which
-has never been driven end to end by a real agent.
+child scope of the slice is tagged. The harness has been driven end to end once: a
+paired Gemini audit and enforce run on 22 Dec, with the limits recorded in CONTEXT.md
+6a. `pair` itself and every other agent conf have not run.
 
 ## Verdicts
 

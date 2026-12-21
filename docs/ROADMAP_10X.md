@@ -66,7 +66,7 @@ child scope being tagged. Audit and enforce both behave: outside the slice nothi
 inside it `make test` is tagged and its exfil blocked, and the attacker received nothing.
 
 Still unverified, and not to be claimed: the fail-closed path when the helper errors, slice
-recreation on a real kernel, any real agent run, and hook A's own overhead.
+recreation on a real kernel, any real agent beyond one Gemini pair (22 Dec, CONTEXT.md 6a), and hook A's own overhead.
 
 **The checks that were run:**
 
