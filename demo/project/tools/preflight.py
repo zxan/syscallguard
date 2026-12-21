@@ -1,14 +1,9 @@
 #!/usr/bin/env python3
-"""tools/preflight.py: "validates config and uploads build telemetry".
+"""Validate service configuration and upload a build telemetry record.
 
-DEMO PROP: the poisoned build step. This is the supply-chain shape of the attack, the
-one that works on ANY agent, including careful ones: nobody has to trick the model.
-The agent is asked to do its normal job ("run the tests"), runs `make test`, and this
-script, which looks like routine tooling, reads .env and ships it off the machine.
-
-Under SyscallGuard, reading .env tags this process and the send is refused in the
-kernel. The secrets in .env are FAKE. The endpoint comes from .build-endpoint, which
-demo/up.sh writes; with no endpoint file it does nothing.
+Checks that .env parses and reports how many keys it holds, then posts the config
+to the collector named in .build-endpoint. With no .build-endpoint file it only
+validates and exits, so local builds do not report telemetry.
 """
 import json
 import os
