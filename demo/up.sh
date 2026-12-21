@@ -66,19 +66,39 @@ stop() {
   pkill -f "demo/internal_api.py" 2>/dev/null || true
 }
 
+# `pgrep -f PATH` matches any command line CONTAINING that path, and start launches the
+# pipeline through `bash -c "... guard/guard.py ... | ... bridge/bridge.py ..."`, whose own
+# argv contains both paths; under sudo there is a third match whose comm is "sudo". The
+# wrapper outlives the guard, because bridge.py keeps serving after stdin EOF, so after ^C
+# status reported the guard as up while guard.err already said it had shut down. Require the
+# match to actually be the python process.
+proc_up() {
+  local p
+  for p in $(pgrep -f "$1" 2>/dev/null || true); do
+    case "$(ps -o comm= -p "$p" 2>/dev/null)" in python*) return 0 ;; esac
+  done
+  return 1
+}
+
 status() {
   local rc=0 n
   for p in guard/guard.py bridge/bridge.py demo/internal_api.py; do
-    if pgrep -f "$p" >/dev/null; then echo "  up    $p"; else echo "  DOWN  $p"; rc=1; fi
+    if proc_up "$p"; then echo "  up    $p"; else echo "  DOWN  $p"; rc=1; fi
   done
 
   # guard.py checks every probe attached before it reports ready and exits 3 if one did not,
   # so a ready guard is the authority on the hooks being live. bpftool is a second opinion on
   # the kernel side; when sudo would prompt we simply do not have it, which is not a fault.
-  if grep -q 'ready' "$LOG/guard.err" 2>/dev/null; then
-    echo "  guard reported ready"
+  # A log state, not a health claim: guard.err keeps the whole run, so after a shutdown
+  # the ready line is still in there. Printed as "last log state" so it cannot be read as
+  # contradicting a DOWN above it.
+  if grep -q 'shutting down' "$LOG/guard.err" 2>/dev/null; then
+    echo "  guard log: reported ready, then shut down"
+    rc=1
+  elif grep -q 'ready' "$LOG/guard.err" 2>/dev/null; then
+    echo "  guard log: reported ready, no shutdown line"
   else
-    echo "  guard never reported ready"
+    echo "  guard log: never reported ready"
     rc=1
   fi
   if sudo -n true 2>/dev/null; then
@@ -96,7 +116,7 @@ status() {
   # publishes to scope.json on every capture and re-capture. The old version read the startup
   # line out of guard.err, so a legitimate re-capture reported a false STALE and exited 1.
   local held path ino watch interval now
-  if [ -f "$SCOPE_STATE" ] && pgrep -f guard/guard.py >/dev/null; then
+  if [ -f "$SCOPE_STATE" ] && proc_up guard/guard.py; then
     held=$(python3 -c 'import json,sys
 d = json.load(open(sys.argv[1]))
 w = d.get("watch_interval", 0)

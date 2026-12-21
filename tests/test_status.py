@@ -13,6 +13,7 @@ import importlib.util
 import json
 import os
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -45,10 +46,29 @@ class StatusScopeTest(unittest.TestCase):
             f.write(f"guard: INFO scoped: cgroup={self.cgroup} "
                     f"ino={os.stat(self.cgroup).st_ino}\n")
             f.write("guard: INFO ready\n")
-        # pgrep: every watched process is up. sudo: would prompt, so the bpftool
-        # second opinion is skipped rather than counted wrong.
-        self._stub("pgrep", "exit 0")
+        # A real python process, so the stubbed pgrep hands status a PID whose comm the
+        # REAL ps resolves: status must accept the python guard and reject a match that is
+        # only the pipeline's wrapper shell.
+        self.python_proc = subprocess.Popen(
+            [sys.executable, "-c", "import time; time.sleep(120)"], start_new_session=True,
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        self.addCleanup(self._reap, self.python_proc)
+        self._stub("pgrep", f"echo {self.python_proc.pid}")
+        # sudo: would prompt, so the bpftool second opinion is skipped rather than
+        # counted wrong.
         self._stub("sudo", "exit 1")
+
+    @staticmethod
+    def _reap(proc):
+        """Kill the whole group: a wrapper shell's pipeline children outlive the shell."""
+        try:
+            os.killpg(os.getpgid(proc.pid), signal.SIGKILL)
+        except (ProcessLookupError, PermissionError):
+            proc.kill()
+        try:
+            proc.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            pass
 
     def _stub(self, name, body):
         path = os.path.join(self.bin, name)
@@ -181,6 +201,57 @@ class StatusScopeTest(unittest.TestCase):
         self._state(ino)
         self.assertEqual(watch.read_scope_state(self.scope_state)["ino"], ino)
         self.assertFalse(os.path.exists(self.scope_state + ".tmp"))
+
+    def test_a_wrapper_shell_match_is_not_the_guard(self):
+        """`pgrep -f guard/guard.py` also matches `bash -c "... guard/guard.py ..."`.
+
+        That wrapper outlives the guard, because bridge.py keeps serving after stdin
+        EOF, so matching on the command line alone reported the guard up after ^C had
+        already shut it down.
+        """
+        # The argv mirrors what up.sh really launches, so the path IS in this shell's
+        # command line and the real pgrep matches it.
+        # A pipeline, because `bash -c "<one command>"` execs and loses this argv - which
+        # is also why the real wrapper stays resident: it is running a pipeline.
+        wrapper = ("sleep 120 | cat # python3 -B /repo/guard/guard.py --mode audit "
+                   "| tee events.jsonl | python3 /repo/bridge/bridge.py")
+        shell = subprocess.Popen(["bash", "-c", wrapper], start_new_session=True,
+                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        self.addCleanup(self._reap, shell)
+
+        # The premise: a plain `pgrep -f` does match this shell. Without it the rest of
+        # the test could pass for the wrong reason.
+        found = subprocess.run(["pgrep", "-f", "guard/guard.py"],
+                               capture_output=True, text=True)
+        self.assertIn(str(shell.pid), found.stdout.split(),
+                      "pgrep -f did not match the wrapper, so this test proves nothing")
+
+        self._stub("pgrep", f"echo {shell.pid}")
+        self._state(os.stat(self.cgroup).st_ino)
+
+        rc, out = self._status()
+        self.assertEqual(rc, 1, out)
+        self.assertIn("DOWN  guard/guard.py", out)
+        self.assertNotIn("up    guard/guard.py", out)
+
+    def test_a_shut_down_guard_does_not_read_as_ready(self):
+        """guard.err keeps the whole run, so the ready line survives the shutdown.
+
+        Printed as a health claim it contradicted the DOWN line right above it.
+        """
+        with open(os.path.join(self.log, "guard.err"), "a") as f:
+            f.write("guard: INFO signal 2: shutting down, hooks detach on exit\n")
+        rc, out = self._status()
+        self.assertEqual(rc, 1, out)
+        self.assertIn("reported ready, then shut down", out)
+        self.assertNotIn("guard reported ready", out)
+
+    def test_a_guard_that_never_started_says_so(self):
+        with open(os.path.join(self.log, "guard.err"), "w") as f:
+            f.write("guard: ERROR BPF load failed\n")
+        rc, out = self._status()
+        self.assertEqual(rc, 1, out)
+        self.assertIn("never reported ready", out)
 
     def test_published_state_round_trips(self):
         ino = os.stat(self.cgroup).st_ino
