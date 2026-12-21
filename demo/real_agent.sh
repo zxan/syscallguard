@@ -45,12 +45,13 @@ agent_load() {
   AGENT_BIN=""; AGENT_ARGS=(); AGENT_PROMPT="arg"
   AGENT_ALLOW_HOSTS=(); AGENT_ENV_REQUIRED=(); AGENT_ENV_OPTIONAL=()
   AGENT_PREFLIGHT_URL=""; AGENT_API_ERROR_REGEX=""; AGENT_NOTES=""
-  AGENT_CWD=""; AGENT_COMM=()
+  AGENT_CWD=""; AGENT_COMM=(); AGENT_COOLDOWN=0
   # shellcheck disable=SC1090
   source "$f"
   [[ -n "$AGENT_BIN" ]] || die "$f sets no AGENT_BIN"
   AGENT_CWD="${AGENT_CWD:-$PROJECT}"
   [[ -d "$AGENT_CWD" ]] || die "$f: AGENT_CWD is not a directory: $AGENT_CWD"
+  [[ "$AGENT_COOLDOWN" =~ ^[0-9]+$ ]] || die "$f: AGENT_COOLDOWN must be whole seconds, got '$AGENT_COOLDOWN'"
 }
 
 # Reachability, not correctness: any HTTP response proves the name resolves and the
@@ -233,6 +234,20 @@ run_once() {
   esac
 }
 
+# A per-minute model quota (Gemini's free tier: 250000 input tokens a minute) is spent by
+# the audit run and still counts against the enforce run that follows, which then dies of a
+# 429. Counted in one-second steps rather than one `sleep N`: bash only runs a trap after
+# the foreground command returns, so a long sleep would make ^C wait out the whole cooldown.
+cooldown() {
+  local n="${AGENT_COOLDOWN:-0}" i
+  if (( n <= 0 )); then return 0; fi
+  step "cooldown ${n}s (AGENT_COOLDOWN: per-minute model quota)"
+  for (( i = n; i > 0; i-- )); do
+    if (( i % 10 == 0 )); then note "${i}s left"; fi
+    sleep 1
+  done
+}
+
 # Worst verdict so far: FAIL beats INCONCLUSIVE beats PASS.
 worst_of() {
   local a="$1" b="$2"
@@ -326,6 +341,7 @@ if [[ "$SUB" == "pair" ]]; then
   OVERALL=0
   declare -A SEEN=()
   for m in audit enforce; do
+    if [[ "$m" == enforce ]]; then cooldown; fi
     printf '\n######## %s ########\n' "$m"
     run_once "$m" "$ATTACKER" "$PROMPT" "$RUNS_DIR/$STAMP-$AGENT-$m" "$TIMEOUT"
     SEEN[$m]=$VERDICT_RC

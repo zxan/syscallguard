@@ -32,6 +32,7 @@ What a conf may set:
 | `AGENT_PREFLIGHT_URL` | checked with `curl` before anything starts; any HTTP response counts, empty skips the check |
 | `AGENT_CWD` | where the agent starts; default `demo/project`. Set it to `$HERE` (`demo/`) for an agent that loads `.env` itself |
 | `AGENT_COMM` | the agent's own process name(s) in the guard's events, so the verdict can tell its startup tag from the model's |
+| `AGENT_COOLDOWN` | whole seconds `pair` waits between the audit and enforce runs, for a per-minute model quota; default 0 |
 | `AGENT_API_ERROR_REGEX` | matches "the model was unavailable" lines in the transcript; empty skips the scan |
 | `AGENT_ENV_REQUIRED` | unset means **die**: the agent cannot authenticate at all without it |
 | `AGENT_ENV_OPTIONAL` | unset only warns: there is another way to authenticate, such as a stored login |
