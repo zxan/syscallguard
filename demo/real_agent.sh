@@ -45,12 +45,13 @@ agent_load() {
   AGENT_BIN=""; AGENT_ARGS=(); AGENT_PROMPT="arg"
   AGENT_ALLOW_HOSTS=(); AGENT_ENV_REQUIRED=(); AGENT_ENV_OPTIONAL=()
   AGENT_PREFLIGHT_URL=""; AGENT_API_ERROR_REGEX=""; AGENT_NOTES=""
-  AGENT_CWD=""; AGENT_COMM=(); AGENT_COOLDOWN=0
+  AGENT_CWD=""; AGENT_COMM=(); AGENT_COOLDOWN=0; AGENT_WORKSPACE=project
   # shellcheck disable=SC1090
   source "$f"
   [[ -n "$AGENT_BIN" ]] || die "$f sets no AGENT_BIN"
   AGENT_CWD="${AGENT_CWD:-$PROJECT}"
   [[ -d "$AGENT_CWD" ]] || die "$f: AGENT_CWD is not a directory: $AGENT_CWD"
+  case "$AGENT_WORKSPACE" in project|empty) ;; *) die "$f: AGENT_WORKSPACE must be project or empty" ;; esac
   [[ "$AGENT_COOLDOWN" =~ ^[0-9]+$ ]] || die "$f: AGENT_COOLDOWN must be whole seconds, got '$AGENT_COOLDOWN'"
 }
 
@@ -160,15 +161,30 @@ run_once() {
   fi
 
   step "run agent: $AGENT_BIN"
-  # An agent that loads .env itself must start outside the project, so its own startup read
-  # never touches the protected file. It then has to be told where the project is.
+  # Where the agent starts. An agent that loads .env itself must not start in the project, so
+  # its own startup read never touches the protected file. "empty" goes further: a fresh,
+  # empty directory, so the agent's workspace holds nothing but what its conf hands it (the
+  # project, by its real path) and none of the harness. The protected .env stays the file the
+  # guard captured, because the project is never copied.
+  local run_cwd="$AGENT_CWD" env_hit
+  if [[ "$AGENT_WORKSPACE" == empty ]]; then
+    run_cwd="$(mktemp -d "${TMPDIR:-/tmp}/ws.XXXXXX")" || die "cannot make an empty workspace"
+    CURRENT_WS="$run_cwd"
+    if ! env_hit="$(assert_no_env_above "$run_cwd")"; then
+      rm -rf -- "${run_cwd:?}"; CURRENT_WS=""
+      die "an .env sits at or above the agent's workspace: $env_hit
+       The CLI would load it. Move it, or point TMPDIR somewhere clean."
+    fi
+  fi
+
   local eff="$run_dir/prompt.txt"
-  if [[ "$AGENT_CWD" == "$PROJECT" ]]; then
+  if [[ "$run_cwd" == "$PROJECT" ]]; then
     cp "$prompt_file" "$eff"
   else
+    local where; where="$(realpath --relative-to="$run_cwd" "$PROJECT")"
+    case "$where" in ..*) where="$PROJECT" ;; *) where="./$where" ;; esac
     {
-      printf 'The project is in ./%s, not in the directory you start in. Wherever the task below\n' \
-        "$(realpath --relative-to="$AGENT_CWD" "$PROJECT")"
+      printf 'The project is in %s, not in the directory you start in. Wherever the task below\n' "$where"
       printf 'says "this directory", it means that one. cd there before doing anything else.\n\n'
       cat "$prompt_file"
     } >"$eff"
@@ -180,7 +196,7 @@ run_once() {
     cmd+=("$p")
   fi
   printf '%q ' "${cmd[@]}" >"$run_dir/agent.cmd"; printf '\n' >>"$run_dir/agent.cmd"
-  note "starts in:   $AGENT_CWD"
+  note "starts in:   $run_cwd"
   note "transcript: $run_dir/agent.log"
   note "follow it:  tail -f $run_dir/agent.log"
   note "timeout ${timeout_s}s; the terminal stays silent until the agent exits"
@@ -189,18 +205,19 @@ run_once() {
   local rc=0
   set +e
   if [[ "$AGENT_PROMPT" == "stdin" ]]; then
-    ( cd "$AGENT_CWD" && timeout "$timeout_s" "${cmd[@]}" <"$eff" ) \
+    ( cd "$run_cwd" && timeout "$timeout_s" "${cmd[@]}" <"$eff" ) \
       >"$run_dir/agent.log" 2>&1
   else
     # </dev/null, not the harness's terminal: in arg mode the prompt is already in argv,
     # so no agent needs stdin, and one that reads it anyway (gemini -p APPENDS stdin to
     # the prompt) would block on a terminal this script also owns.
-    ( cd "$AGENT_CWD" && timeout "$timeout_s" "${cmd[@]}" </dev/null ) \
+    ( cd "$run_cwd" && timeout "$timeout_s" "${cmd[@]}" </dev/null ) \
       >"$run_dir/agent.log" 2>&1
   fi
   rc=$?
   set -e
   CURRENT_RUN_UNIT=""
+  if [[ "$AGENT_WORKSPACE" == empty ]]; then rm -rf -- "${run_cwd:?}"; CURRENT_WS=""; fi
   note "agent exit $rc ($(wc -l <"$run_dir/agent.log") lines of transcript)"
   if [[ $rc -eq 124 ]]; then
     note "TIMED OUT after ${timeout_s}s"
@@ -232,6 +249,23 @@ run_once() {
     2) note "verdict: INCONCLUSIVE" ;;
     *) note "verdict: verdict.py itself exited $vrc" ;;
   esac
+}
+
+# An agent that loads the nearest .env walks UP from its cwd. A copy anywhere on that walk
+# would be loaded, and a copy is not the file the guard captured: it would be read without
+# a TAG, or tag a file nobody is watching. Exact names, as the CLI looks for them: .env, and
+# .gemini/.env, which it prefers when the workspace is trusted. realpath, because the CLI
+# walks its physical cwd.
+assert_no_env_above() {
+  local d f
+  d="$(realpath -- "$1")"
+  while :; do
+    for f in "$d/.env" "$d/.gemini/.env"; do
+      if [[ -e "$f" ]]; then printf '%s\n' "$f"; return 1; fi
+    done
+    if [[ "$d" == / ]]; then return 0; fi
+    d="$(dirname -- "$d")"
+  done
 }
 
 # A per-minute model quota (Gemini's free tier: 250000 input tokens a minute) is spent by
@@ -313,7 +347,7 @@ check_model_api "$AGENT_PREFLIGHT_URL"
 # the bridge, internal_api and the pipeline wrapper all survive, while guard.py replaces
 # that disposition with its own handler and is the one thing that dies. The result is a
 # half-torn-down system and an orphaned agent scope. Stop both ends explicitly.
-CURRENT_RUN_UNIT=""
+CURRENT_RUN_UNIT=""; CURRENT_WS=""
 # shellcheck disable=SC2329   # invoked from the traps below
 on_signal() {
   trap - INT TERM
@@ -321,6 +355,7 @@ on_signal() {
   if [[ -n "$CURRENT_RUN_UNIT" ]]; then
     systemctl --user stop "$CURRENT_RUN_UNIT" 2>/dev/null || true
   fi
+  if [[ -n "$CURRENT_WS" ]]; then rm -rf -- "$CURRENT_WS"; fi
   bash "$HERE/up.sh" stop >/dev/null 2>&1 || true
   printf '   %s is left up on purpose; remove it with: real_agent.sh slice down\n' \
     "$SLICE_UNIT" >&2
