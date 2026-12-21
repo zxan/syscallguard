@@ -30,6 +30,7 @@ What a conf may set:
 | `AGENT_PROMPT` | `arg` (appended to argv) or `stdin` |
 | `AGENT_ALLOW_HOSTS` | names resolved into the policy's `allow`, so the agent keeps reaching its model after it reads `.env` |
 | `AGENT_PREFLIGHT_URL` | checked with `curl` before anything starts; any HTTP response counts, empty skips the check |
+| `AGENT_API_ERROR_REGEX` | matches "the model was unavailable" lines in the transcript; empty skips the scan |
 | `AGENT_ENV_REQUIRED` | unset means **die**: the agent cannot authenticate at all without it |
 | `AGENT_ENV_OPTIONAL` | unset only warns: there is another way to authenticate, such as a stored login |
 | `AGENT_NOTES` | printed before the run |
@@ -37,6 +38,21 @@ What a conf may set:
 The preflight exists because the most common way a real run fails is not the guard:
 an agent that cannot reach its model does no work, so nothing is tagged and the
 verdict is `INCONCLUSIVE` several minutes later for an unrelated reason.
+
+`AGENT_API_ERROR_REGEX` catches what the preflight cannot: the preflight runs
+*before* the agent, and a provider can start returning 503 a minute into a run
+that began cleanly. Two or more matches, or the agent hitting the harness timeout
+(exit 124), make the verdict `INCONCLUSIVE: model unavailable` instead of `PASS`
+or `FAIL`. One transient error that the agent retried through is not enough. **The
+patterns in the confs are unverified against each vendor's current output** —
+check one real failing transcript before trusting a clean run.
+
+## The stub agent
+
+`demo/agents/stub.conf` runs `sleep 30`. No model, no API key, no network, and it
+never opens `.env`, so a run **must** come back `INCONCLUSIVE: nothing was tagged`.
+It exercises the slice, the guard, the event capture, the verdict and `^C` handling
+without any provider. A `PASS` from it means the verdict logic is broken.
 
 Interrupting a run with `^C` stops the agent scope and the guard. The slice is left
 up on purpose; `real_agent.sh slice down` removes it.

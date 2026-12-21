@@ -28,7 +28,7 @@ import os
 import select
 import struct
 
-__all__ = ["changed_inodes", "Inotify", "Watcher", "write_scope_state", "read_scope_state"]
+__all__ = ["changed_inodes", "Inotify", "Watcher", "write_scope_state", "read_scope_state", "clear_scope_state"]
 
 IN_CLOSE_WRITE = 0x00000008
 IN_MOVED_FROM = 0x00000040
@@ -154,6 +154,17 @@ def write_scope_state(path, cgroup, inode, watch_interval):
         json.dump({"cgroup": cgroup, "ino": inode, "watch_interval": watch_interval}, f)
         f.write("\n")
     os.replace(tmp, path)
+
+
+def clear_scope_state(path):
+    """Remove the published state. The file says what the guard holds RIGHT NOW, and an
+    exited guard holds nothing, so leaving it would contradict the thing it exists to say.
+    Both names go: a crash can leave the temp behind."""
+    for name in (path, f"{path}.tmp"):
+        try:
+            os.unlink(name)
+        except FileNotFoundError:
+            pass
 
 
 def read_scope_state(path):

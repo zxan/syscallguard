@@ -13,6 +13,7 @@ import importlib.util
 import json
 import os
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -49,7 +50,7 @@ class StatusScopeTest(unittest.TestCase):
         # REAL ps resolves: status must accept the python guard and reject a match that is
         # only the pipeline's wrapper shell.
         self.python_proc = subprocess.Popen(
-            [sys.executable, "-c", "import time; time.sleep(120)"],
+            [sys.executable, "-c", "import time; time.sleep(120)"], start_new_session=True,
             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         self.addCleanup(self._reap, self.python_proc)
         self._stub("pgrep", f"echo {self.python_proc.pid}")
@@ -59,11 +60,15 @@ class StatusScopeTest(unittest.TestCase):
 
     @staticmethod
     def _reap(proc):
-        proc.terminate()
+        """Kill the whole group: a wrapper shell's pipeline children outlive the shell."""
+        try:
+            os.killpg(os.getpgid(proc.pid), signal.SIGKILL)
+        except (ProcessLookupError, PermissionError):
+            proc.kill()
         try:
             proc.wait(timeout=10)
         except subprocess.TimeoutExpired:
-            proc.kill()
+            pass
 
     def _stub(self, name, body):
         path = os.path.join(self.bin, name)
@@ -204,9 +209,23 @@ class StatusScopeTest(unittest.TestCase):
         EOF, so matching on the command line alone reported the guard up after ^C had
         already shut it down.
         """
-        shell = subprocess.Popen(["bash", "-c", "sleep 120"],
+        # The argv mirrors what up.sh really launches, so the path IS in this shell's
+        # command line and the real pgrep matches it.
+        # A pipeline, because `bash -c "<one command>"` execs and loses this argv - which
+        # is also why the real wrapper stays resident: it is running a pipeline.
+        wrapper = ("sleep 120 | cat # python3 -B /repo/guard/guard.py --mode audit "
+                   "| tee events.jsonl | python3 /repo/bridge/bridge.py")
+        shell = subprocess.Popen(["bash", "-c", wrapper], start_new_session=True,
                                  stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         self.addCleanup(self._reap, shell)
+
+        # The premise: a plain `pgrep -f` does match this shell. Without it the rest of
+        # the test could pass for the wrong reason.
+        found = subprocess.run(["pgrep", "-f", "guard/guard.py"],
+                               capture_output=True, text=True)
+        self.assertIn(str(shell.pid), found.stdout.split(),
+                      "pgrep -f did not match the wrapper, so this test proves nothing")
+
         self._stub("pgrep", f"echo {shell.pid}")
         self._state(os.stat(self.cgroup).st_ino)
 

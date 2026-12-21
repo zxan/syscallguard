@@ -234,6 +234,7 @@ Ownership, because the guard writes this as root while everything that reads it 
 - The **file** ends up root-owned 0644: readable by `up.sh status` as the user, writable only by root.
 - The **temp file** is opened `O_WRONLY|O_CREAT|O_EXCL|O_NOFOLLOW` at mode 0644, never `open(path, "w")`, which follows a planted symlink and truncates its target. A leftover temp from a crash is `unlink`ed first, which is safe because `unlink` does not follow symlinks; that keeps a crash from wedging every later write. `os.replace` then renames it into place atomically.
 - `up.sh stop` removes the state file, and `start` calls `stop` first, so a file from an earlier run never outlives it — including after a failed BPF load, where the guard exits before publishing anything.
+- The **guard removes it itself when it exits**, in a `finally` around the poll loop, so the file stops existing at the same moment the hooks detach. An exited guard holds no cgroup, and a file saying otherwise is the stale channel this flag exists to replace.
 
 ## Contract 4: Bridge WebSocket protocol (`bridge/bridge.py`)
 

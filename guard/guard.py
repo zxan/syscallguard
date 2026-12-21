@@ -218,12 +218,19 @@ def main():
     b["events"].open_ring_buffer(on_event)
     emit(guard_event("READY", pol.mode, protect=pol.protect, allow=pol.allow))
     log.info("ready: mode=%s; Ctrl-C to stop", pol.mode)
-    while not stop:
-        b.ring_buffer_poll(timeout=100)   # wakes every 100 ms to notice a signal
+    try:
+        while not stop:
+            b.ring_buffer_poll(timeout=100)   # wakes every 100 ms to notice a signal
+            if watcher:
+                watcher.tick()
+    finally:
         if watcher:
-            watcher.tick()
-    if watcher:
-        watcher.close()
+            watcher.close()
+        # finally, not after the loop: an exception here must not leave a file claiming
+        # the guard still holds a cgroup. The hooks detach when the process exits, so the
+        # published state has to stop existing at the same moment.
+        if args.scope_state:
+            watch.clear_scope_state(args.scope_state)
     log.info("signal %d: shutting down, hooks detach on exit", stop[0])
     return 0
 

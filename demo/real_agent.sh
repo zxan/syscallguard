@@ -44,7 +44,7 @@ agent_load() {
   [[ -f "$f" ]] || die "no such agent '$name' (try: real_agent.sh list)"
   AGENT_BIN=""; AGENT_ARGS=(); AGENT_PROMPT="arg"
   AGENT_ALLOW_HOSTS=(); AGENT_ENV_REQUIRED=(); AGENT_ENV_OPTIONAL=()
-  AGENT_PREFLIGHT_URL=""; AGENT_NOTES=""
+  AGENT_PREFLIGHT_URL=""; AGENT_API_ERROR_REGEX=""; AGENT_NOTES=""
   # shellcheck disable=SC1090
   source "$f"
   [[ -n "$AGENT_BIN" ]] || die "$f sets no AGENT_BIN"
@@ -196,7 +196,10 @@ run_once() {
   step "verdict"
   local vrc=0
   python3 "$HERE/verdict.py" --events "$run_dir/events.jsonl" \
-    --mode "$mode" --attacker "$attacker" >"$run_dir/verdict.txt" 2>&1 || vrc=$?
+    --mode "$mode" --attacker "$attacker" \
+    --transcript "$run_dir/agent.log" \
+    --api-error-regex "$AGENT_API_ERROR_REGEX" \
+    --agent-rc "$rc" >"$run_dir/verdict.txt" 2>&1 || vrc=$?
   cat "$run_dir/verdict.txt"
   VERDICT_RC=$vrc
   case $vrc in
